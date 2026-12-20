@@ -353,7 +353,7 @@ impl App {
         ]));
         self.draw_tab_bar(frame, tab_bar);
         self.draw_content(frame, content);
-        let panel = panel(self.texts.player, self.theme);
+        let panel = panel(self.texts.player, self.theme).title_bottom(self.volume_line());
         let text = self.player_line(usize::from(player.width - PANEL_MARGIN));
         frame.render_widget(Paragraph::new(text).block(panel), player);
         self.draw_status(frame, status);

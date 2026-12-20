@@ -15,15 +15,16 @@ use ratatui::layout::Size;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
-/// `specs/app-shell/main-80x24.txt`.
+/// `specs/volume-control/main-80x24.txt`, which replaces `specs/app-shell/main-80x24.txt`.
 pub const MAIN: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/specs/app-shell/main-80x24.txt"
+    "/specs/volume-control/main-80x24.txt"
 ));
+/// `specs/volume-control/help-80x24.txt`, which replaces
 /// `specs/feed-subscription/help-80x24.txt`.
 pub const HELP: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/specs/feed-subscription/help-80x24.txt"
+    "/specs/volume-control/help-80x24.txt"
 ));
 
 pub const TAB: Event = press(KeyCode::Tab);
@@ -202,7 +203,7 @@ pub fn rows(buffer: &Buffer) -> Vec<String> {
 
 /// The key names of the help dialog, in order.
 pub const HELP_KEYS: [&str; 19] = [
-    "1-4", "Tab", "j/k", "Enter", "Esc", "a", "x", "d", "Space", "h/l", "-/+", "</>", "p", "J/K",
+    "1-4", "Tab", "j/k", "Enter", "Esc", "a", "x", "d", "Space", "h/l", "-/+ m", "</>", "p", "J/K",
     "e", "r", "?", "q", "Ctrl+C",
 ];
 pub const HELP_JA: [&str; 19] = [
@@ -216,7 +217,7 @@ pub const HELP_JA: [&str; 19] = [
     "ダウンロード",
     "一時停止・再開",
     "10秒戻る/30秒進む",
-    "音量",
+    "音量・ミュート",
     "速度",
     "リストに追加",
     "項目を下へ/上へ",
@@ -237,7 +238,7 @@ pub const HELP_ZH_CN: [&str; 19] = [
     "下载",
     "暂停或继续",
     "后退10秒/前进30秒",
-    "音量",
+    "音量、静音",
     "速度",
     "加入列表",
     "下移/上移项目",

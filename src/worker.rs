@@ -138,7 +138,8 @@ struct Running {
 /// Work on files that must be done in the order of the calls. Of saves that wait directly after each
 /// other, only the newest is written.
 enum DiskWork {
-    Save(Library),
+    // Boxed: the library is much larger than the other work.
+    Save(Box<Library>),
     Cancel(Running),
     Delete { title: String, file: String },
 }
@@ -403,7 +404,7 @@ impl Worker for BackgroundWorker {
             | Action::Download { .. }
             | Action::DownloadTrack { .. } => self.start_thread(action),
             Action::SaveLibrary(library) => {
-                self.work_on_disk(DiskWork::Save(library));
+                self.work_on_disk(DiskWork::Save(Box::new(library)));
             }
             Action::Log(message) => {
                 let _ = self.log.send(message);

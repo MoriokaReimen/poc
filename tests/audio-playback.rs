@@ -723,6 +723,8 @@ fn ac_10_position_is_saved_every_10_seconds_of_playing() {
     for (keys, seconds) in [("", 10), ("<<<<<", 5), (">>>>>>>>>>", 20)] {
         let (mut poc, id) = playing(0);
         poc.type_text(keys);
+        // volume-control FR-5: each speed key saves too; only the saves of the position count.
+        poc.saves = 0;
         for position in 1..=60 {
             poc.send(at(id, 0, position));
             let saved = poc.state(1).position;
