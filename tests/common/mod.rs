@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use poc::{Action, App, Config, Episode, Event, ItemState, Library, Podcast, Worker};
+use poc::{Action, App, Config, Episode, Event, ItemState, Library, Podcast, Theme, Worker};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::{Buffer, CellWidth};
@@ -70,8 +70,18 @@ pub fn panel_row(text: &str, width: usize) -> String {
 
 /// A whole row of an 80 cells wide screen with a list item that has no marker.
 pub fn list_row(title: &str, right: &str) -> String {
+    marked_row(' ', title, right)
+}
+
+/// A whole row of an 80 cells wide screen with a track, whose marker is `♪` (scifi-theme FR-9).
+pub fn track_row(title: &str, right: &str) -> String {
+    marked_row('♪', title, right)
+}
+
+/// A whole row of an 80 cells wide screen with a list item that has `marker` at column 3.
+pub fn marked_row(marker: char, title: &str, right: &str) -> String {
     let gap = " ".repeat(74 - cells(title) - cells(right));
-    panel_row(&format!("  {title}{gap}{right}"), 80)
+    panel_row(&format!("{marker} {title}{gap}{right}"), 80)
 }
 
 /// The app on an in-memory screen that is redrawn after each event.
@@ -81,7 +91,20 @@ pub struct Tui {
 }
 
 impl Tui {
-    pub fn new(width: u16, height: u16, config: Config, library: Library) -> Self {
+    /// The app with `config`, but with the `dark` theme in place of `scifi`.
+    ///
+    /// The acceptance criteria of the features before `scifi-theme` describe the `dark` theme
+    /// (scifi-theme, "Effect on existing tests"), so the default theme becomes `dark` here. A
+    /// test of the `scifi` theme uses [`Tui::themed`].
+    pub fn new(width: u16, height: u16, mut config: Config, library: Library) -> Self {
+        if config.theme == Theme::Scifi {
+            config.theme = Theme::Dark;
+        }
+        Self::themed(width, height, config, library)
+    }
+
+    /// The app with `config` as it is, theme included.
+    pub fn themed(width: u16, height: u16, config: Config, library: Library) -> Self {
         let mut tui = Self {
             app: App::new(Size::new(width, height), config, library),
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 
-use common::{ENTER, TempDir, Tui, episode, file_names, key, list_row, podcast, stderr};
+use common::{ENTER, TempDir, Tui, episode, file_names, key, list_row, podcast, stderr, track_row};
 use poc::{
     Action, BackgroundWorker, Config, DownloadError, DownloadedFile, Event, ItemKey, ItemState,
     Library, List, PlaybackCommand, Track, Worker, load_library, prepare_media,
@@ -257,7 +257,7 @@ fn ac_1_file_goes_7_days_after_playing() {
     poc.assert_status(" Deleted played files: 1");
     poc.send(ENTER);
     assert_eq!(poc.tui.row(3), list_row("E1", "2026-12-05"));
-    assert_eq!(poc.tui.row(4), list_row("E2", "played  2026-12-04"));
+    assert_eq!(poc.tui.row(4), list_row("E2", "✓ played  2026-12-04"));
     // FR-5: the played time stays.
     let expected = ItemState {
         played_at: Some("2026-12-13T10:00:00Z".parse().unwrap()),
@@ -382,7 +382,7 @@ fn fr_2_track_is_deleted_too() {
     assert_eq!(poc.requested, ["t1.m4a"]);
     poc.assert_status(" Deleted played files: 1");
     poc.type_text("3");
-    assert_eq!(poc.tui.row(3), list_row("T1", ""));
+    assert_eq!(poc.tui.row(3), track_row("T1", ""));
 }
 
 /// `E2` was played at the same time, so it shows that auto-delete runs.
@@ -542,8 +542,8 @@ fn ac_10_run_goes_on_after_a_file_that_cannot_be_deleted() {
             let text = if id == title { text } else { "" };
             list_row(id, &format!("{text}{date}"))
         };
-        assert_eq!(poc.tui.row(3), row("E1", "played  ", "2026-12-05"));
-        assert_eq!(poc.tui.row(4), row("E2", "played  ", "2026-12-04"));
+        assert_eq!(poc.tui.row(3), row("E1", "✓ played  ", "2026-12-05"));
+        assert_eq!(poc.tui.row(4), row("E2", "✓ played  ", "2026-12-04"));
     }
 }
 
@@ -726,7 +726,7 @@ fn fr_6_deletion_by_the_user_is_not_part_of_a_run() {
     poc.request_download(3);
     // The running download is on row 3 of the Downloads tab.
     poc.type_text("4j");
-    assert_eq!(poc.tui.row(4), list_row("E1", "6 MB"));
+    assert_eq!(poc.tui.row(4), list_row("E1", "✓ 6 MB"));
     poc.type_text("xy");
     assert_eq!(poc.requested, ["e1.mp3"]);
 

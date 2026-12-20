@@ -70,7 +70,7 @@ fn downloaded(podcast: &mut Podcast) -> &mut ItemState {
 
 /// A whole row of the screen with a list item.
 fn row(new: bool, title: &str, right: &str) -> String {
-    let marker = if new { '•' } else { ' ' };
+    let marker = if new { '●' } else { ' ' };
     let gap = " ".repeat(74 - cells(title) - cells(right));
     panel_row(&format!("{marker} {title}{gap}{right}"), 80)
 }
@@ -296,9 +296,9 @@ fn fr_7_new_episode_is_marked_in_the_other_tabs_too() {
     });
     let mut poc = Poc::new(OFF, library);
     poc.keys("2\n");
-    poc.assert_rows(&[(true, "E1", "downloaded")]);
+    poc.assert_rows(&[(true, "E1", "✓ downloaded")]);
     poc.keys("4");
-    poc.assert_rows(&[(true, "E1", "2 MB")]);
+    poc.assert_rows(&[(true, "E1", "✓ 2 MB")]);
 }
 
 #[test]
@@ -358,7 +358,7 @@ fn fr_8_mark_of_an_episode_is_removed_when_it_starts_to_play() {
     assert_eq!(played(&poc.keys("\n\n")), ["e1.mp3"]);
 
     poc.assert_rows(&[
-        (false, "E2", "downloaded  2026-12-02"),
+        (false, "E2", "✓ downloaded  2026-12-02"),
         (true, "E1", "2026-12-01"),
     ]);
     let episodes = &poc.saved.podcasts[0].episodes;
@@ -374,7 +374,7 @@ fn fr_8_mark_stays_until_the_download_before_playing_is_finished() {
         panic!("{actions:?}");
     };
     poc.assert_rows(&[
-        (true, "E2", "0 MB  2026-12-02"),
+        (true, "E2", "↓ 0 MB  2026-12-02"),
         (false, "E1", "2026-12-01"),
     ]);
 
@@ -389,7 +389,7 @@ fn fr_8_mark_stays_until_the_download_before_playing_is_finished() {
 
     assert_eq!(played(&actions), ["e2.mp3"]);
     poc.assert_rows(&[
-        (false, "E2", "downloaded  2026-12-02"),
+        (false, "E2", "✓ downloaded  2026-12-02"),
         (false, "E1", "2026-12-01"),
     ]);
     assert!(!poc.saved.podcasts[0].episodes[0].state.new);
@@ -592,7 +592,7 @@ fn ac_9_known_episode_is_updated_and_keeps_its_file_and_position() {
     poc.assert_status(" New episodes: 0");
     poc.assert_rows(&[(false, "Alpha 2", "1"), (false, "Beta", "1")]);
     poc.keys("\n");
-    poc.assert_rows(&[(false, "E1 fixed", "downloaded  2026-12-01")]);
+    poc.assert_rows(&[(false, "E1 fixed", "✓ downloaded  2026-12-01")]);
     feed.episodes[0].state = state;
     assert_eq!(poc.saved.podcasts[0], feed);
 }
@@ -667,14 +667,14 @@ fn fr_12_selection_stays_on_its_episode_in_the_downloads_tab() {
         };
         let mut poc = Poc::new(OFF, library);
         poc.keys("4jr");
-        poc.assert_rows(&[(false, "E2", "2 MB"), (false, "E1", "2 MB")]);
+        poc.assert_rows(&[(false, "E2", "✓ 2 MB"), (false, "E1", "✓ 2 MB")]);
         assert_eq!(poc.tui.selected_rows(), [4]);
         poc.keys(before);
         let mut feed = alpha(&["E2", "E1"]);
         feed.episodes[1].published = Some("2026-12-09T08:00:00Z".parse().unwrap());
         poc.answer_both(feed, beta(&["B1"]));
         poc.keys(after);
-        poc.assert_rows(&[(false, "E1", "2 MB"), (false, "E2", "2 MB")]);
+        poc.assert_rows(&[(false, "E1", "✓ 2 MB"), (false, "E2", "✓ 2 MB")]);
         assert_eq!(poc.tui.selected_rows(), [3]);
     }
 }

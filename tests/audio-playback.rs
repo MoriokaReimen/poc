@@ -427,7 +427,7 @@ fn ac_5_volume_changes_and_is_kept() {
 #[track_caller]
 fn assert_played_to_the_end(poc: &Poc) {
     poc.assert_nothing_is_playing();
-    assert_eq!(poc.tui.row(3), list_row("E1", "played  2026-12-05"));
+    assert_eq!(poc.tui.row(3), list_row("E1", "✓ played  2026-12-05"));
     assert_eq!(poc.state(1).played_at, Some(TIME.parse().unwrap()));
     assert_eq!(poc.state(1).position, 0);
 }
@@ -435,7 +435,7 @@ fn assert_played_to_the_end(poc: &Poc) {
 #[test]
 fn ac_6_episode_that_ends_counts_as_played() {
     let (mut poc, id) = playing(2699);
-    assert_eq!(poc.tui.row(3), list_row("E1", "downloaded  2026-12-05"));
+    assert_eq!(poc.tui.row(3), list_row("E1", "✓ downloaded  2026-12-05"));
 
     poc.send(ended(id));
 
@@ -458,8 +458,8 @@ fn fr_12_played_episode_is_still_played_after_a_restart_and_starts_again() {
 
     let mut poc = Poc::new(poc.saved);
 
-    assert_eq!(poc.tui.row(3), list_row("E1", "played  2026-12-05"));
-    assert_eq!(poc.tui.row(4), list_row("E2", "downloaded  2026-12-04"));
+    assert_eq!(poc.tui.row(3), list_row("E1", "✓ played  2026-12-05"));
+    assert_eq!(poc.tui.row(4), list_row("E2", "✓ downloaded  2026-12-04"));
     poc.play_e1(20);
     poc.type_text(" ");
     assert_eq!(poc.state(1).position, 20);
@@ -615,11 +615,11 @@ fn fr_2_selection_follows_a_download_that_enter_requests_again() {
         poc.send(download_failed(id));
     }
     poc.type_text("4j");
-    assert_eq!(poc.tui.row(4), list_row("E3", "failed"));
+    assert_eq!(poc.tui.row(4), list_row("E3", "✗ failed"));
 
     e3_requested(&poc.send(ENTER));
 
-    assert_eq!(poc.tui.row(3), list_row("E3", "0 MB"));
+    assert_eq!(poc.tui.row(3), list_row("E3", "↓ 0 MB"));
     assert_eq!(poc.tui.selected_rows(), [3]);
 }
 
@@ -644,7 +644,7 @@ fn ac_9_episode_that_cannot_be_played_is_reported() {
         assert!(actions.contains(&Action::Log(message)), "{actions:?}");
         poc.assert_nothing_is_playing();
         assert_eq!(poc.saved, library);
-        assert_eq!(poc.tui.row(3), list_row("E1", "downloaded  2026-12-05"));
+        assert_eq!(poc.tui.row(3), list_row("E1", "✓ downloaded  2026-12-05"));
 
         poc.send(ENTER);
         assert_ne!(poc.played("e1.mp3", 60, 10, 100), id);
@@ -915,7 +915,7 @@ fn c_13_english_texts() {
         "Cannot play E1: no audio device",
         "Cannot play E1: the audio device has stopped",
     ];
-    assert_texts("en", "played", "Vol", errors);
+    assert_texts("en", "✓ played", "Vol", errors);
 }
 
 #[test]
@@ -926,7 +926,7 @@ fn c_13_japanese_texts() {
         "再生できません: E1: 音声デバイスがありません",
         "再生できません: E1: 音声デバイスが停止しました",
     ];
-    assert_texts("ja", "再生済み", "音量", errors);
+    assert_texts("ja", "✓ 再生済み", "音量", errors);
 }
 
 #[test]
@@ -937,7 +937,7 @@ fn c_13_chinese_texts() {
         "无法播放 E1: 没有音频设备",
         "无法播放 E1: 音频设备已停止",
     ];
-    assert_texts("zh-CN", "已播放", "音量", errors);
+    assert_texts("zh-CN", "✓ 已播放", "音量", errors);
 }
 
 // The real decoding and speed code, without an audio device.

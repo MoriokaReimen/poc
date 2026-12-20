@@ -3,15 +3,16 @@
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Rect, Size};
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::widgets::{List as Rows, ListState, Paragraph};
 
+use super::downloads::item_row;
 use super::{App, Dialog, Input};
 use crate::text::Texts;
 use crate::widgets::{
     PANEL_MARGIN, clean, cut, draw_dialog, list, list_row, move_selection, panel, select_up_to,
 };
-use crate::{Action, ItemKey, List};
+use crate::{Action, ItemKey, List, Theme};
 
 /// The size of the dialog that adds an item to a list.
 const CHOICE_SIZE: Size = Size::new(60, 12);
@@ -216,25 +217,25 @@ impl App {
     /// Draws the overview or the open list. There must be a list.
     pub(super) fn draw_lists(&mut self, frame: &mut Frame, area: Rect) {
         let text_width = usize::from(area.width - PANEL_MARGIN);
-        let accent = self.theme.accent();
+        let theme = self.theme;
         let Some(open) = self.selected_list().filter(|_| self.items.is_some()) else {
             let rows = overview(&self.library.lists, text_width);
-            let list = list(self.texts.my_lists, rows, accent);
+            let list = list(self.texts.my_lists, rows, theme);
             frame.render_stateful_widget(list, area, &mut self.lists);
             return;
         };
         let title = cut(&clean(&open.name), text_width);
         if open.items.is_empty() {
             let text = Paragraph::new(self.texts.empty_list);
-            frame.render_widget(text.block(panel(&title, accent)), area);
+            frame.render_widget(text.block(panel(&title, theme)), area);
             return;
         }
         let items = open.items.iter().filter_map(|key| self.library.item(key));
         let rows = items.map(|item| {
             let state = self.state_text(&item).unwrap_or_default();
-            list_row(item.state.new, &clean(item.title), &state, text_width)
+            item_row(&item, &state, text_width)
         });
-        let list = list(&title, rows.collect(), accent);
+        let list = list(&title, rows.collect(), theme);
         if let Some(items) = &mut self.items {
             frame.render_stateful_widget(list, area, items);
         }
@@ -256,12 +257,12 @@ pub(super) fn draw_choice(
     lists: &[List],
     selection: &mut ListState,
     texts: &Texts,
-    accent: Color,
+    theme: Theme,
 ) {
     // The keys are in the last row, below the lists.
     let rows_above = usize::from(CHOICE_SIZE.height - 3);
     let text = "\n".repeat(rows_above) + texts.choose_list_keys;
-    let mut area = draw_dialog(frame, CHOICE_SIZE, texts.choose_list, &text, accent);
+    let mut area = draw_dialog(frame, CHOICE_SIZE, texts.choose_list, &text, theme);
     area.height -= 1;
     let rows = Rows::new(overview(lists, usize::from(area.width)));
     let rows = rows.highlight_style(Style::new().reversed());

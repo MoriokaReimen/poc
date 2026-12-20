@@ -16,7 +16,7 @@ const HELP: (&str, u16, u16) = ("Help", 17, 1);
 
 /// The 80x24 screen after startup with `config` as the file content, and after pressing `keys`.
 fn screen(config: &str, keys: &str) -> Buffer {
-    let mut tui = Tui::new(80, 24, Config::parse(config).unwrap(), Library::default());
+    let mut tui = Tui::themed(80, 24, Config::parse(config).unwrap(), Library::default());
     tui.type_text(keys);
     tui.buffer().clone()
 }
@@ -34,11 +34,12 @@ fn assert_no_background(buffer: &Buffer) {
     assert!(buffer.content.iter().all(|cell| cell.bg == Color::Reset));
 }
 
+/// scifi-theme makes `scifi` the default, so the titles have its cyan.
 #[test]
-fn ac_1_empty_file_gives_cyan_titles() {
+fn ac_1_empty_file_gives_scifi_titles() {
     let screen = screen("", "");
-    assert_title(&screen, PODCASTS, Color::Cyan);
-    assert_title(&screen, PLAYER, Color::Cyan);
+    assert_title(&screen, PODCASTS, Color::Rgb(0, 229, 255));
+    assert_title(&screen, PLAYER, Color::Rgb(0, 229, 255));
 }
 
 #[test]
@@ -91,12 +92,15 @@ fn fr_9_file_is_not_changed() {
 }
 
 #[test]
+/// scifi-theme AC-11 overrides the message.
 fn ac_5_unknown_theme_is_reported_with_its_line() {
     let dir = TempDir::new("ac_5");
     let path = dir.write_config(b"# colors\ntheme = \"blue\"\n");
     assert_eq!(
         stderr(&mut dir.poc(), 1),
-        format!("poc: {path}:2: unknown variant `blue`, expected `dark` or `light`\n")
+        format!(
+            "poc: {path}:2: unknown variant `blue`, expected one of `scifi`, `dark`, `light`\n"
+        )
     );
 }
 
@@ -181,7 +185,9 @@ fn c_26_line_breaks_in_the_path_and_the_reason_become_spaces() {
     let path = dir.write_config(br#"theme = "da\nrk""#).replace('\n', " ");
     assert_eq!(
         stderr(&mut dir.poc(), 1),
-        format!("poc: {path}:1: unknown variant `da rk`, expected `dark` or `light`\n")
+        format!(
+            "poc: {path}:1: unknown variant `da rk`, expected one of `scifi`, `dark`, `light`\n"
+        )
     );
 }
 
