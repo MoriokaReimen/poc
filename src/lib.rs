@@ -43,7 +43,7 @@ pub use files::{
     DataLock, app_directory, append_log, load_library, lock_data, prepare_log, prepare_media,
     save_library,
 };
-pub use library::{Episode, ItemKey, ItemState, Library, List, Podcast, Track};
+pub use library::{Episode, ItemKey, ItemState, Library, List, PlayerSettings, Podcast, Track};
 pub use panics::is_panic_contained;
 pub use worker::{Action, BackgroundWorker, Worker};
 pub use youtube::TrackSource;

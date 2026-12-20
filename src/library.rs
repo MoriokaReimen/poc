@@ -42,6 +42,109 @@ pub struct Library {
     /// The lists of the user, in the order they were created.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lists: Vec<List>,
+    /// The volume, mute and speed of the player (volume-control FR-5). In `library.json` as
+    /// `"player"`, left out while all three have their defaults; invalid values give the
+    /// defaults (FR-6).
+    #[serde(
+        skip_serializing_if = "PlayerSettings::is_default",
+        with = "player_format"
+    )]
+    pub player: PlayerSettings,
+}
+
+/// The settings of the player that are kept between runs. The default is 100 %, not muted, 1.0x.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerSettings {
+    /// In percent, a multiple of 5 from 0 to 100. While muted, the level to go back to.
+    pub volume: u8,
+    /// Whether the sound is muted.
+    pub muted: bool,
+    /// In tenths, from 5 (0.5x) to 20 (2.0x), as in `PlaybackCommand::SetSpeed`.
+    pub speed: u8,
+}
+
+impl Default for PlayerSettings {
+    fn default() -> Self {
+        Self {
+            volume: 100,
+            muted: false,
+            speed: 10,
+        }
+    }
+}
+
+impl PlayerSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `"player"` in `library.json`: the speed as a number such as 1.3, and each value checked on its
+/// own, so that a wrong one gives its default and never stops the library from loading (FR-6).
+mod player_format {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::HashMap;
+
+    use serde_json::Value;
+    use serde_json::value::RawValue;
+
+    use super::PlayerSettings;
+
+    pub(super) fn serialize<S: Serializer>(
+        player: &PlayerSettings,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        // A struct, not `json!`, to keep the order of the keys of the spec.
+        #[derive(Serialize)]
+        struct Saved {
+            volume: u8,
+            muted: bool,
+            speed: f64,
+        }
+        let speed = f64::from(player.speed) / 10.0;
+        let (volume, muted) = (player.volume, player.muted);
+        Saved {
+            volume,
+            muted,
+            speed,
+        }
+        .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<PlayerSettings, D::Error> {
+        // Raw first: serde_json only skips over it, so even a number such as 1e400, which does not
+        // fit in an f64, cannot stop the library from loading. It just gives its default.
+        let raw = Box::<RawValue>::deserialize(deserializer)?;
+        let entries: HashMap<String, Box<RawValue>> =
+            serde_json::from_str(raw.get()).unwrap_or_default();
+        let value = |key: &str| {
+            let raw = entries.get(key);
+            raw.and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok())
+                .unwrap_or_default()
+        };
+        let default = PlayerSettings::default();
+        Ok(PlayerSettings {
+            volume: volume(&value("volume")).unwrap_or(default.volume),
+            muted: value("muted").as_bool().unwrap_or(default.muted),
+            speed: speed(&value("speed")).unwrap_or(default.speed),
+        })
+    }
+
+    /// A volume in percent, if `value` is a multiple of 5 from 0 to 100.
+    fn volume(value: &Value) -> Option<u8> {
+        let volume = value.as_u64().filter(|v| *v <= 100 && v % 5 == 0)?;
+        u8::try_from(volume).ok()
+    }
+
+    /// A speed in tenths, if `value` is a multiple of 0.1 from 0.5 to 2.0.
+    fn speed(value: &Value) -> Option<u8> {
+        let tenths = value.as_f64()? * 10.0;
+        // Tenths such as 1.3 are not exact in binary, so allow for a tiny error.
+        let exact = (tenths - tenths.round()).abs() < 1e-6 && (5.0..=20.0).contains(&tenths);
+        exact.then(|| tenths.round() as u8)
+    }
 }
 
 /// A list of the user.
@@ -1071,5 +1174,262 @@ mod tests {
         assert_eq!(library.remove_unlisted_tracks(), [with_state(track("b"))]);
         assert_eq!(library.kept_tracks, []);
         assert_eq!(library.tracks, with_kept_track().tracks);
+    }
+
+    // volume-control
+
+    fn settings(volume: u8, muted: bool, speed: u8) -> PlayerSettings {
+        PlayerSettings {
+            volume,
+            muted,
+            speed,
+        }
+    }
+
+    /// The example of the spec with `player` as the value of the key `"player"`.
+    fn with_player(player: Value) -> String {
+        let mut value = example();
+        value["player"] = player;
+        value.to_string()
+    }
+
+    /// The player settings of the example with `player`, which must load.
+    #[track_caller]
+    fn loaded_player(player: Value) -> PlayerSettings {
+        let text = with_player(player.clone());
+        let library = Library::parse(&text).unwrap_or_else(|e| panic!("{player}: {e}"));
+        assert_eq!(library.podcasts, self::library().podcasts, "{player}");
+        library.player
+    }
+
+    #[test]
+    fn volume_control_fr_5_defaults_are_100_percent_unmuted_and_1x() {
+        assert_eq!(PlayerSettings::default(), settings(100, false, 10));
+        assert_eq!(Library::default().player, settings(100, false, 10));
+    }
+
+    #[test]
+    fn volume_control_ac_8_defaults_leave_out_the_player_key() {
+        let json: Value = serde_json::from_str(&library().to_json()).unwrap();
+        assert_eq!(json, example());
+    }
+
+    #[test]
+    fn volume_control_ac_6_player_is_written_in_the_format_of_the_spec() {
+        let mut library = library();
+        library.player = settings(60, true, 13);
+        let mut expected = example();
+        expected["player"] = json!({"volume": 60, "muted": true, "speed": 1.3});
+
+        let text = library.to_json();
+
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+        assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    /// All three keys are written as soon as one of them differs from its default.
+    #[test]
+    fn volume_control_fr_5_player_is_written_whole_when_one_value_differs() {
+        for (player, expected) in [
+            (
+                settings(100, true, 10),
+                json!({"volume": 100, "muted": true, "speed": 1.0}),
+            ),
+            (
+                settings(0, false, 10),
+                json!({"volume": 0, "muted": false, "speed": 1.0}),
+            ),
+            (
+                settings(100, false, 20),
+                json!({"volume": 100, "muted": false, "speed": 2.0}),
+            ),
+        ] {
+            let mut library = library();
+            library.player = player;
+            let json: Value = serde_json::from_str(&library.to_json()).unwrap();
+            assert_eq!(json["player"], expected, "{player:?}");
+            assert_eq!(Library::parse(&library.to_json()), Ok(library));
+        }
+    }
+
+    #[test]
+    fn volume_control_fr_5_every_speed_and_volume_survives_a_round_trip() {
+        for speed in 5..=20 {
+            for volume in (0..=100).step_by(5) {
+                for muted in [false, true] {
+                    let mut library = library();
+                    library.player = settings(volume, muted, speed);
+                    assert_eq!(Library::parse(&library.to_json()), Ok(library));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn volume_control_fr_5_saved_values_are_read() {
+        let player = json!({"volume": 60, "muted": true, "speed": 1.3});
+        assert_eq!(loaded_player(player), settings(60, true, 13));
+        // The limits, and speeds written without a fraction.
+        let player = json!({"volume": 0, "muted": false, "speed": 0.5});
+        assert_eq!(loaded_player(player), settings(0, false, 5));
+        let player = json!({"volume": 100, "muted": false, "speed": 2});
+        assert_eq!(loaded_player(player), settings(100, false, 20));
+        let player = json!({"volume": 5, "muted": true, "speed": 1});
+        assert_eq!(loaded_player(player), settings(5, true, 10));
+    }
+
+    /// Speeds such as 1.3 are not exact in binary.
+    #[test]
+    fn volume_control_fr_5_every_tenth_of_speed_is_read() {
+        for tenths in 5..=20u8 {
+            let speed = f64::from(tenths) / 10.0;
+            let player = json!({"volume": 100, "muted": false, "speed": speed});
+            assert_eq!(loaded_player(player).speed, tenths, "{speed}");
+        }
+        let text = with_player(json!({"volume": 100, "muted": false, "speed": 1.3}));
+        let text = text.replace("1.3", "1.30");
+        assert_eq!(Library::parse(&text).unwrap().player.speed, 13);
+    }
+
+    #[test]
+    fn volume_control_fr_5_missing_keys_get_their_defaults() {
+        assert_eq!(loaded_player(json!({})), settings(100, false, 10));
+        assert_eq!(
+            loaded_player(json!({"volume": 60})),
+            settings(60, false, 10)
+        );
+        assert_eq!(
+            loaded_player(json!({"muted": true})),
+            settings(100, true, 10)
+        );
+        assert_eq!(
+            loaded_player(json!({"speed": 0.7})),
+            settings(100, false, 7)
+        );
+        assert_eq!(
+            loaded_player(json!({"volume": 60, "later": 1})),
+            settings(60, false, 10)
+        );
+        assert_eq!(Library::parse(&example().to_string()), Ok(library()));
+    }
+
+    #[test]
+    fn volume_control_ac_7_invalid_volume_and_speed_give_the_defaults() {
+        let player = json!({"volume": 63, "muted": false, "speed": 7});
+        assert_eq!(loaded_player(player), settings(100, false, 10));
+    }
+
+    /// Each value is checked on its own; the others stay.
+    #[test]
+    fn volume_control_fr_6_invalid_volume_gives_100_percent() {
+        for volume in [
+            json!(63),
+            json!(1),
+            json!(99),
+            json!(101),
+            json!(105),
+            json!(255),
+            json!(256),
+            json!(1000),
+            json!(-5),
+            json!(2.5),
+            json!(50.5),
+            json!("50"),
+            json!(null),
+            json!(true),
+        ] {
+            let player = json!({"volume": volume, "muted": true, "speed": 1.3});
+            assert_eq!(loaded_player(player), settings(100, true, 13), "{volume}");
+        }
+    }
+
+    #[test]
+    fn volume_control_fr_6_invalid_speed_gives_1x() {
+        for speed in [
+            json!(7),
+            json!(0),
+            json!(0.4),
+            json!(0.45),
+            json!(2.1),
+            json!(1.25),
+            json!(1.05),
+            json!(-1),
+            json!(20),
+            json!("1.3"),
+            json!(null),
+            json!(false),
+        ] {
+            let player = json!({"volume": 60, "muted": true, "speed": speed});
+            assert_eq!(loaded_player(player), settings(60, true, 10), "{speed}");
+        }
+    }
+
+    /// Numbers that do not fit in an f64 are ignored like other wrong values, wherever they are.
+    #[test]
+    fn volume_control_fr_6_numbers_out_of_range_give_the_defaults() {
+        for number in ["1e400", "-1e400"] {
+            let cases = [
+                (
+                    format!(r#"{{"volume": {number}, "muted": true, "speed": 1.3}}"#),
+                    settings(100, true, 13),
+                ),
+                (
+                    format!(r#"{{"volume": 60, "muted": true, "speed": {number}}}"#),
+                    settings(60, true, 10),
+                ),
+                (
+                    format!(r#"{{"volume": 60, "later": {number}, "speed": 1.3}}"#),
+                    settings(60, false, 13),
+                ),
+                (
+                    format!(r#"{{"volume": 60, "later": [{{"x": {number}}}]}}"#),
+                    settings(60, false, 10),
+                ),
+            ];
+            for (player, expected) in cases {
+                let text = with_player(json!("PLAYER")).replace(r#""PLAYER""#, &player);
+                let library = Library::parse(&text).unwrap_or_else(|e| panic!("{player}: {e}"));
+                assert_eq!(library.player, expected, "{player}");
+                assert_eq!(library.podcasts, self::library().podcasts, "{player}");
+            }
+        }
+    }
+
+    /// A `player` that is not an object gives the defaults.
+    #[test]
+    fn volume_control_fr_6_player_that_is_not_an_object_gives_the_defaults() {
+        for player in [
+            json!(60),
+            json!("x"),
+            json!(null),
+            json!([60, true, 1.3]),
+            json!(1e300),
+        ] {
+            assert_eq!(
+                loaded_player(player.clone()),
+                PlayerSettings::default(),
+                "{player}"
+            );
+        }
+        let text = with_player(json!("PLAYER")).replace(r#""PLAYER""#, "1e400");
+        assert_eq!(
+            Library::parse(&text).unwrap().player,
+            PlayerSettings::default()
+        );
+    }
+
+    #[test]
+    fn volume_control_fr_6_player_is_read_with_any_line_ending() {
+        let mut value = example();
+        value["player"] = json!({"volume": 60, "muted": true, "speed": 1.3});
+        let text = serde_json::to_string_pretty(&value).unwrap();
+        for text in [
+            text.clone(),
+            format!("{text}\n"),
+            text.replace('\n', "\r\n"),
+        ] {
+            let library = Library::parse(&text).unwrap();
+            assert_eq!(library.player, settings(60, true, 13), "{text:?}");
+        }
     }
 }

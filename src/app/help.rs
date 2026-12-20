@@ -20,7 +20,7 @@ pub(super) fn text(texts: &Texts) -> String {
         ("d", texts.download),
         ("Space", texts.pause_or_resume),
         ("h/l", texts.seek),
-        ("-/+", texts.volume),
+        ("-/+ m", texts.volume_and_mute),
         ("</>", texts.speed),
         ("p", texts.add_to_list),
         ("J/K", texts.move_item),

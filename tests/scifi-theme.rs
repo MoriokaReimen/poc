@@ -87,7 +87,8 @@ fn ac_1_empty_config_gives_double_line_borders() {
     assert_eq!(rows[1], border("╔ Podcasts ", "═", "╗"));
     assert_eq!(rows[19], border("╚", "═", "╝"));
     assert_eq!(rows[20], border("╔ Player ", "═", "╗"));
-    assert_eq!(rows[22], border("╚", "═", "╝"));
+    // volume-control FR-4: the volume bar is in the bottom border of the player panel.
+    assert_eq!(rows[22], border("╚ ▮▮▮▮▮▮▮▮▮▮ ", "═", "╝"));
     for row in [3, 21] {
         assert!(rows[row].starts_with('║'), "row {}: {}", row + 1, rows[row]);
         assert!(rows[row].ends_with('║'), "row {}: {}", row + 1, rows[row]);

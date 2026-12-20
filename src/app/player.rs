@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use crate::text::Texts;
 use crate::theme::Part;
 use crate::widgets::{clean, spread};
-use crate::{Action, Event, ItemKey, PlayError, PlaybackCommand};
+use crate::{Action, Event, ItemKey, PlayError, PlaybackCommand, PlayerSettings};
 
 /// The cells of the bar that shows the position.
 const BAR_WIDTH: u64 = 20;
@@ -21,10 +21,6 @@ pub(super) struct Player {
     wanted: Option<ItemKey>,
     /// The name of the list that goes on when an item ends.
     playing_list: Option<String>,
-    /// In tenths, from 5 to 20.
-    speed: u8,
-    /// In percent.
-    volume: u8,
     /// The ID of the next playback.
     next_id: u64,
 }
@@ -49,8 +45,6 @@ impl Player {
             loaded: None,
             wanted: None,
             playing_list: None,
-            speed: 10,
-            volume: 100,
             next_id: 0,
         }
     }
@@ -87,12 +81,17 @@ impl App {
 
     /// Handles `code` if it is a key for the speed or the volume, which also work without an item.
     fn handle_sound_key(&mut self, code: KeyCode) -> Option<Vec<Action>> {
-        let Player { speed, volume, .. } = self.player;
+        let PlayerSettings {
+            speed,
+            volume,
+            muted,
+        } = self.library.player;
         Some(match code {
             KeyCode::Char('<') => self.set_speed((speed - 1).max(5)),
             KeyCode::Char('>') => self.set_speed((speed + 1).min(20)),
-            KeyCode::Char('-') => self.set_volume(volume.saturating_sub(5)),
-            KeyCode::Char('+') => self.set_volume((volume + 5).min(100)),
+            KeyCode::Char('-') => self.set_volume(volume.saturating_sub(5), false),
+            KeyCode::Char('+') => self.set_volume((volume + 5).min(100), false),
+            KeyCode::Char('m') => self.set_volume(volume, !muted),
             _ => return None,
         })
     }
@@ -123,18 +122,29 @@ impl App {
     }
 
     fn set_speed(&mut self, speed: u8) -> Vec<Action> {
-        self.player.speed = speed;
+        self.library.player.speed = speed;
         self.change_loaded(PlaybackCommand::SetSpeed(speed))
     }
 
-    fn set_volume(&mut self, volume: u8) -> Vec<Action> {
-        self.player.volume = volume;
-        self.change_loaded(PlaybackCommand::SetVolume(volume))
+    /// Sets the kept level to `volume`, and mutes or unmutes.
+    fn set_volume(&mut self, volume: u8, muted: bool) -> Vec<Action> {
+        self.library.player.volume = volume;
+        self.library.player.muted = muted;
+        self.change_loaded(PlaybackCommand::SetVolume(self.sound_volume()))
     }
 
+    /// The volume that the player gets: 0 while muted.
+    fn sound_volume(&self) -> u8 {
+        let PlayerSettings { volume, muted, .. } = self.library.player;
+        if muted { 0 } else { volume }
+    }
+
+    /// Sends `command` if an item is loaded, and saves the changed player settings (FR-5).
     fn change_loaded(&self, command: PlaybackCommand) -> Vec<Action> {
         let loaded = self.player.loaded.iter();
-        loaded.map(|_| Action::Playback(command.clone())).collect()
+        let mut actions: Vec<Action> = loaded.map(|_| Action::Playback(command.clone())).collect();
+        actions.push(Action::SaveLibrary(self.library.clone()));
+        actions
     }
 
     /// Plays `item`, after its download if it is not downloaded. The loaded item just goes on.
@@ -200,6 +210,7 @@ impl App {
         let save = self.save_position();
         let save = save.or_else(|| state.new.then(|| Action::SaveLibrary(self.library.clone())));
         let mut actions: Vec<Action> = save.into_iter().collect();
+        let (speed, volume) = (self.library.player.speed, self.sound_volume());
         let player = &mut self.player;
         let id = player.next_id;
         player.next_id += 1;
@@ -215,8 +226,8 @@ impl App {
             id,
             file,
             position: state.position,
-            speed: player.speed,
-            volume: player.volume,
+            speed,
+            volume,
         }));
         actions
     }
@@ -285,7 +296,7 @@ impl App {
         length: Option<u64>,
     ) -> Vec<Action> {
         // In 10 seconds, the position moves by the speed in tenths.
-        let interval = u64::from(self.player.speed);
+        let interval = u64::from(self.library.player.speed);
         let loaded = self.player.loaded_as(id);
         let Some(loaded) = loaded.filter(|loaded| loaded.seeks == seeks) else {
             return Vec::new();
@@ -355,9 +366,19 @@ impl App {
         Line::from(vec![left.to_owned().into(), played, rest.to_owned().into()])
     }
 
+    /// The volume bar in the bottom border of the player panel, with a space before and after it
+    /// (FR-4). The full cells have the color of the played part of the progress bar.
+    pub(super) fn volume_line(&self) -> Line<'static> {
+        let PlayerSettings { volume, muted, .. } = self.library.player;
+        let bar = volume_bar(volume, muted);
+        let (full, empty) = bar.split_at(bar.trim_end_matches('▯').len());
+        let full = Span::styled(full.to_owned(), self.theme.style(Part::Played));
+        Line::from(vec![" ".into(), full, format!("{empty} ").into()])
+    }
+
     /// The text of the player panel, `width` cells wide.
     pub(super) fn player_text(&self, width: usize) -> String {
-        let Player { speed, volume, .. } = self.player;
+        let PlayerSettings { speed, volume, .. } = self.library.player;
         let Some(loaded) = &self.player.loaded else {
             return self.texts.nothing_is_playing.to_owned();
         };
@@ -367,8 +388,12 @@ impl App {
         let position = time_text(loaded.position);
         let length = loaded.length.map_or("--:--".to_owned(), time_text);
         let (whole, tenth) = (speed / 10, speed % 10);
-        let vol = self.texts.vol;
-        let right = format!("{bar}  {position} / {length}  {whole}.{tenth}x  {vol} {volume}%");
+        let vol = if self.library.player.muted {
+            self.texts.mute.to_owned()
+        } else {
+            format!("{} {volume}%", self.texts.vol)
+        };
+        let right = format!("{bar}  {position} / {length}  {whole}.{tenth}x  {vol}");
         spread(&left, &right, width)
     }
 }
@@ -407,9 +432,42 @@ fn bar(position: u64, length: Option<u64>) -> String {
         .collect()
 }
 
+/// Returns the volume bar of the player panel (volume-control FR-4): 10 cells, `▮` for every
+/// full 10 % of `volume` and `▯` for the rest. While `muted`, all cells are `▯`.
+fn volume_bar(volume: u8, muted: bool) -> String {
+    let full = if muted { 0 } else { usize::from(volume / 10) };
+    "▮".repeat(full) + &"▯".repeat(10 - full)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_control_fr_4_bar_has_a_full_cell_per_full_10_percent() {
+        for (volume, full) in [
+            (100, 10),
+            (95, 9),
+            (90, 9),
+            (70, 7),
+            (45, 4),
+            (30, 3),
+            (15, 1),
+            (10, 1),
+            (5, 0),
+            (0, 0),
+        ] {
+            let expected = "▮".repeat(full) + &"▯".repeat(10 - full);
+            assert_eq!(volume_bar(volume, false), expected, "{volume}");
+        }
+    }
+
+    #[test]
+    fn volume_control_fr_4_bar_is_empty_while_muted() {
+        for volume in [0, 5, 45, 70, 100] {
+            assert_eq!(volume_bar(volume, true), "▯".repeat(10), "{volume}");
+        }
+    }
 
     #[test]
     fn fr_17_times_have_hours_only_from_one_hour_on() {

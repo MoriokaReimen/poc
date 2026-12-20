@@ -10,7 +10,7 @@ chrono = { version = "0.4", default-features = false, features = ["now", "serde"
 feed-rs = "3"
 quick-xml = { version = "0.42", features = ["encoding"] }
 ratatui = "0.30"
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
