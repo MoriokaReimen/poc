@@ -37,7 +37,15 @@ pub(crate) fn list(title: &str, rows: Vec<String>, accent: Color) -> List<'stati
 }
 
 /// Draws `text` in a dialog of `size` in the center of the screen, over what is already there.
-pub(crate) fn draw_dialog(frame: &mut Frame, size: Size, title: &str, text: &str, accent: Color) {
+///
+/// Returns the area of the text.
+pub(crate) fn draw_dialog(
+    frame: &mut Frame,
+    size: Size,
+    title: &str,
+    text: &str,
+    accent: Color,
+) -> Rect {
     let screen = frame.area();
     // Rounded down when the free rows are odd; `Rect::centered` rounds up.
     let x = screen.width.saturating_sub(size.width) / 2;
@@ -45,7 +53,10 @@ pub(crate) fn draw_dialog(frame: &mut Frame, size: Size, title: &str, text: &str
     let area = Rect::from((Position::new(x, y), size)).intersection(screen);
     blank_covered_characters(frame, area);
     frame.render_widget(Clear, area);
-    frame.render_widget(Paragraph::new(text).block(panel(title, accent)), area);
+    let panel = panel(title, accent);
+    let inside = panel.inner(area);
+    frame.render_widget(Paragraph::new(text).block(panel), area);
+    inside
 }
 
 /// Blanks the full-width characters that reach into `area` from the left.
@@ -174,6 +185,11 @@ pub(crate) fn move_selection(list: &mut ListState, count: usize, code: KeyCode) 
         _ => return,
     };
     list.select(Some(selected));
+}
+
+/// Selects the row at `index`, or the last one when the list has only `count` rows.
+pub(crate) fn select_up_to(list: &mut ListState, index: usize, count: usize) {
+    list.select(Some(index.min(count.saturating_sub(1))));
 }
 
 #[cfg(test)]

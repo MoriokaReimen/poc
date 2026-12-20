@@ -35,7 +35,7 @@ pub use feed::{LoadError, load_feed, parse_feed};
 pub use files::{
     app_directory, append_log, load_library, lock_data, prepare_log, prepare_media, save_library,
 };
-pub use library::{Episode, ItemKey, ItemState, Library, Podcast};
+pub use library::{Episode, ItemKey, ItemState, Library, List, Podcast};
 pub use panics::is_panic_contained;
 pub use worker::{Action, BackgroundWorker, Worker};
 

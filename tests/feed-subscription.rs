@@ -54,6 +54,7 @@ fn beta() -> Podcast {
 fn library_a() -> Library {
     Library {
         podcasts: vec![alpha(), beta()],
+        ..Library::default()
     }
 }
 
@@ -65,7 +66,10 @@ fn many_podcasts(count: usize) -> Library {
             podcast(&url, &format!("P{n}"), vec![episode("E", "")])
         })
         .collect();
-    Library { podcasts }
+    Library {
+        podcasts,
+        ..Library::default()
+    }
 }
 
 fn empty() -> Tui {
@@ -153,7 +157,10 @@ fn c_11_dialog_over_full_width_characters_keeps_its_border() {
             )
         })
         .collect();
-    let mut tui = Tui::with_library(Library { podcasts });
+    let mut tui = Tui::with_library(Library {
+        podcasts,
+        ..Library::default()
+    });
     tui.send(key('a'));
     let row = format!(
         "│   a語語 {}{}1 │",
@@ -236,6 +243,7 @@ fn ac_4_rss_feed_is_loaded_and_added() {
     let gamma = parse_feed(URL, RSS.as_bytes()).unwrap();
     let library = Library {
         podcasts: vec![gamma.clone()],
+        ..Library::default()
     };
     let actions = tui.send(loaded(Ok(gamma)));
     assert_eq!(actions, [Action::SaveLibrary(library)]);
@@ -395,6 +403,7 @@ fn c_24_long_title_is_cut_before_the_right_hand_text() {
     let long = "あ".repeat(40);
     let library = Library {
         podcasts: vec![podcast(URL, &long, vec![episode("E", "")])],
+        ..Library::default()
     };
     let tui = Tui::with_library(library);
     // 71 cells are free for the title: 35 full-width characters and the ellipsis.
@@ -411,6 +420,7 @@ fn c_24_right_hand_text_ends_at_column_78_for_every_script() {
             let title = word.repeat(count);
             let library = Library {
                 podcasts: vec![podcast(URL, &title, vec![episode("E", "")])],
+                ..Library::default()
             };
             let mut tui = Tui::with_library(library);
             let row = tui.row(3);
@@ -444,7 +454,13 @@ fn c_26_titles_are_shown_in_their_normal_form_and_saved_unchanged() {
         let new = podcast(URL, title, vec![episode(title, "")]);
         let actions = tui.send(loaded(Ok(new.clone())));
         let podcasts = vec![new];
-        assert_eq!(actions, [Action::SaveLibrary(Library { podcasts })]);
+        assert_eq!(
+            actions,
+            [Action::SaveLibrary(Library {
+                podcasts,
+                ..Library::default()
+            })]
+        );
         assert_eq!(tui.row(24), format!(" Subscribed: {shown}"));
         assert_eq!(tui.row(3), list_row(shown, "1"));
         tui.send(ENTER);
@@ -575,6 +591,7 @@ fn fr_12_only_the_title_in_a_long_question_is_cut() {
     let title = "0123456789".repeat(7);
     let library = Library {
         podcasts: vec![podcast(URL, &title, vec![episode("E", "")])],
+        ..Library::default()
     };
     let mut tui = Tui::with_library(library);
     tui.send(key('x'));
@@ -606,6 +623,7 @@ fn ac_11_confirming_removes_the_podcast() {
     assert_eq!(tui.selected_rows(), [3]);
     let only_beta = Library {
         podcasts: vec![beta()],
+        ..Library::default()
     };
     assert_eq!(actions, [Action::SaveLibrary(only_beta.clone())]);
     start_and_finish(&dir, actions);
@@ -1084,6 +1102,7 @@ fn fr_14_run_loop_gives_the_actions_to_the_worker() {
     assert_eq!(code, 0);
     let only_beta = Library {
         podcasts: vec![beta()],
+        ..Library::default()
     };
     assert_eq!(
         worker.actions,

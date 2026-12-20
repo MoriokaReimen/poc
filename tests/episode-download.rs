@@ -35,6 +35,7 @@ fn library() -> Library {
         .collect();
     Library {
         podcasts: vec![podcast(FEED, "Alpha", episodes)],
+        ..Library::default()
     }
 }
 
@@ -959,7 +960,8 @@ fn fr_13_only_the_downloads_of_the_podcast_are_cancelled() {
     assert_eq!(
         saved(&actions),
         [&Library {
-            podcasts: vec![beta]
+            podcasts: vec![beta],
+            ..Library::default()
         }]
     );
     tui.send(key('4'));
