@@ -3,12 +3,15 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod config;
 
+use std::fmt::Display;
 use std::io::{self, Write};
 
 use ratatui::crossterm::event;
 
 pub use app::App;
+pub use config::{Config, ConfigError, Theme};
 
 /// What the run loop waits for.
 #[derive(Debug)]
@@ -47,7 +50,7 @@ pub trait Screen {
     ///
     /// # Errors
     /// Returns the error of the terminal when it cannot be written to.
-    fn draw(&mut self, app: &App) -> io::Result<()>;
+    fn draw(&mut self, app: &mut App) -> io::Result<()>;
 
     /// Restores the normal mode, the main screen and the visible cursor.
     ///
@@ -78,11 +81,18 @@ pub fn run(
     match result.and(restored) {
         Ok(()) => 0,
         Err(error) => {
-            // When stderr fails as well, there is nowhere left to report it.
-            let _ = writeln!(err, "poc: {error}");
+            write_error(err, error);
             1
         }
     }
+}
+
+/// Writes `poc: <message>` to `err` as one line, with a space for each control character.
+///
+/// A failed write is ignored, because there is nowhere left to report it.
+pub fn write_error(err: &mut impl Write, message: impl Display) {
+    let message = message.to_string().replace(char::is_control, " ");
+    let _ = writeln!(err, "poc: {message}");
 }
 
 /// Returns the signal that ended the loop, or `None` when the user quit.
@@ -120,7 +130,7 @@ mod tests {
     }
 
     impl Screen for FakeScreen<'_> {
-        fn draw(&mut self, _app: &App) -> io::Result<()> {
+        fn draw(&mut self, _app: &mut App) -> io::Result<()> {
             self.calls.borrow_mut().push("draw");
             self.draw_error
                 .map_or(Ok(()), |message| Err(io::Error::other(message)))
@@ -147,7 +157,7 @@ mod tests {
         let mut err = Vec::new();
 
         let code = run(
-            App::new(Size::new(80, 24)),
+            App::new(Size::new(80, 24), Config::default()),
             &mut screen,
             || {
                 calls.borrow_mut().push("read");
@@ -159,6 +169,13 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(err, b"");
         assert_eq!(*calls.borrow(), ["draw", "read", "draw", "read", "restore"]);
+    }
+
+    #[test]
+    fn c_26_control_characters_in_an_error_become_spaces() {
+        let mut err = Vec::new();
+        write_error(&mut err, "a\nb\r\nc\x1b[31m\u{85}d");
+        assert_eq!(String::from_utf8(err).unwrap(), "poc: a b  c [31m d\n");
     }
 
     #[test]
@@ -178,7 +195,7 @@ mod tests {
         let mut err = Vec::new();
 
         let code = run(
-            App::new(Size::new(80, 24)),
+            App::new(Size::new(80, 24), Config::default()),
             &mut screen,
             || panic!("the app reads on after a failed draw"),
             &mut err,

@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::ops::ControlFlow;
 use std::process::{Command, Output, Stdio};
 
-use poc::{App, Screen, run};
+use poc::{App, Config, Screen, run};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -39,7 +39,7 @@ struct Tui {
 impl Tui {
     fn start(width: u16, height: u16) -> Self {
         let mut tui = Self {
-            app: App::new(Size::new(width, height)),
+            app: App::new(Size::new(width, height), Config::default()),
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
         };
         tui.draw();
@@ -135,7 +135,7 @@ enum Call {
 struct FakeScreen<'a>(&'a RefCell<Vec<Call>>);
 
 impl Screen for FakeScreen<'_> {
-    fn draw(&mut self, _app: &App) -> io::Result<()> {
+    fn draw(&mut self, _app: &mut App) -> io::Result<()> {
         self.0.borrow_mut().push(Call::Draw);
         Ok(())
     }
@@ -173,7 +173,7 @@ fn run_app(width: u16, height: u16, events: Vec<io::Result<Event>>) -> (u8, Vec<
         .into_iter()
         .map(|event| event.map(poc::Event::Terminal));
     let code = run(
-        App::new(Size::new(width, height)),
+        App::new(Size::new(width, height), Config::default()),
         &mut FakeScreen(&calls),
         || events.next().expect("the app did not end"),
         &mut FakeErr(&calls),
@@ -189,8 +189,14 @@ fn run_program(command: &mut Command) -> Output {
     command.stdin(Stdio::piped()).output().unwrap()
 }
 
+/// The built program with an empty configuration directory instead of the one of the user.
 fn poc() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_poc"))
+    // POC never writes there, so the tests can share it.
+    let config_home = concat!(env!("CARGO_TARGET_TMPDIR"), "/app-shell");
+    std::fs::create_dir_all(config_home).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_poc"));
+    command.env("XDG_CONFIG_HOME", config_home);
+    command
 }
 
 fn assert_output(output: &Output, stderr: &str, code: i32) {

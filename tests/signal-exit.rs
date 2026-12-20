@@ -2,7 +2,7 @@
 
 use std::io;
 
-use poc::{App, Event, Screen, Signal, run};
+use poc::{App, Config, Event, Screen, Signal, run};
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode};
 use ratatui::layout::Size;
 
@@ -14,7 +14,7 @@ struct FakeScreen {
 }
 
 impl Screen for FakeScreen {
-    fn draw(&mut self, _app: &App) -> io::Result<()> {
+    fn draw(&mut self, _app: &mut App) -> io::Result<()> {
         Ok(())
     }
 
@@ -32,7 +32,7 @@ fn exit_code(width: u16, mut screen: FakeScreen, events: Vec<Event>) -> u8 {
     let mut events = events.into_iter();
     let mut err = Vec::new();
     let code = run(
-        App::new(Size::new(width, 24)),
+        App::new(Size::new(width, 24), Config::default()),
         &mut screen,
         || Ok(events.next().expect("the app did not end")),
         &mut err,
