@@ -14,6 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use poc::{
     App, BackgroundWorker, Config, Event, Library, Screen, Signal, app_directory,
     is_panic_contained, load_library, lock_data, prepare_log, prepare_media, run,
@@ -85,6 +86,8 @@ fn start() -> Result<ExitCode, String> {
     }
     prepare_media(&data_dir, &mut library);
     let (sender, events) = channel();
+    // The receiver is still there. Auto-delete runs when the app handles this event.
+    let _ = sender.send(Ok(Event::Started(Utc::now())));
     let worker = BackgroundWorker::new(data_dir, state_dir, sender.clone());
     Ok(run_in_terminal(config, library, worker, sender, &events))
 }

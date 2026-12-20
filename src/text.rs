@@ -119,6 +119,10 @@ pub(crate) struct Texts {
     /// Takes the exit code.
     pub(crate) yt_dlp_exited: fn(i32) -> String,
     pub(crate) yt_dlp_timed_out: &'static str,
+    /// Takes the number of deleted files.
+    pub(crate) deleted_played: fn(usize) -> String,
+    /// Takes the size of all files and the limit, both in MB.
+    pub(crate) downloads_use: fn(u128, u64) -> String,
     /// Takes the size of the terminal and the smallest supported size.
     pub(crate) too_small: fn(Size, Size) -> String,
 }
@@ -206,6 +210,8 @@ const EN: Texts = Texts {
     yt_dlp_not_installed: |url| format!("yt-dlp is not installed, see {url}"),
     yt_dlp_exited: |code| format!("yt-dlp exited with {code}"),
     yt_dlp_timed_out: "yt-dlp timed out",
+    deleted_played: |count| format!("Deleted played files: {count}"),
+    downloads_use: |total, limit| format!("Downloads use {total} MB, limit {limit} MB"),
     too_small: |size, min| format!("Terminal too small: {size} (need {min})"),
 };
 
@@ -294,6 +300,8 @@ const JA: Texts = Texts {
     yt_dlp_not_installed: |url| format!("yt-dlpがインストールされていません: {url}"),
     yt_dlp_exited: |code| format!("yt-dlpが終了コード{code}で終了しました"),
     yt_dlp_timed_out: "yt-dlpが応答しません",
+    deleted_played: |count| format!("再生済みのファイルを削除しました: {count}"),
+    downloads_use: |total, limit| format!("ダウンロードの合計 {total} MB (上限 {limit} MB)"),
     too_small: |size, min| format!("端末が小さすぎます: {size} ({min} が必要)"),
 };
 
@@ -380,6 +388,8 @@ const ZH_CN: Texts = Texts {
     yt_dlp_not_installed: |url| format!("未安装 yt-dlp，请参阅 {url}"),
     yt_dlp_exited: |code| format!("yt-dlp 已退出，代码 {code}"),
     yt_dlp_timed_out: "yt-dlp 超时",
+    deleted_played: |count| format!("已删除播放过的文件: {count}"),
+    downloads_use: |total, limit| format!("下载占用 {total} MB，上限 {limit} MB"),
     too_small: |size, min| format!("终端太小: {size} (需要 {min})"),
 };
 

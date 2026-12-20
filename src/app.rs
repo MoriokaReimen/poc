@@ -1,5 +1,6 @@
 //! State, key handling and drawing of the app.
 
+mod deletions;
 mod downloads;
 mod help;
 mod lists;
@@ -16,6 +17,7 @@ use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::Style;
 use ratatui::widgets::{ListState, Paragraph, Tabs};
 
+use self::deletions::Deletions;
 use self::player::Player;
 use self::updates::Updates;
 use crate::queue::Queue;
@@ -59,6 +61,7 @@ pub struct App {
     queue: Queue,
     player: Player,
     updates: Updates,
+    deletions: Deletions,
     /// The size that was last drawn or reported by a resize.
     size: Size,
     theme: Theme,
@@ -124,6 +127,7 @@ impl App {
             queue: Queue::new(config.download.parallel),
             player: Player::new(),
             updates: Updates::new(config.update),
+            deletions: Deletions::new(config.auto_delete),
             size,
             theme: config.theme,
             texts: config.language.texts(),
@@ -189,22 +193,10 @@ impl App {
             Event::Tick(time) => self.tick(time),
             Event::FeedChecked { id, result } => self.feed_checked(id, result),
             Event::SaveFailed(reason) => self.save_failed(&reason),
-            Event::DownloadProgress {
-                id,
-                received,
-                total,
-            } => {
-                self.queue.progress(id, received, total);
-                Vec::new()
-            }
-            Event::DownloadFinished { id, time, result } => {
-                self.download_finished(id, time, result)
-            }
-            Event::FileDeleted {
-                title,
-                file,
-                result,
-            } => self.file_deleted(&title, &file, result),
+            Event::Started(_)
+            | Event::DownloadProgress { .. }
+            | Event::DownloadFinished { .. }
+            | Event::FileDeleted { .. } => self.handle_file_event(event),
             event => self.handle_playback_event(event),
         }
     }
@@ -276,11 +268,7 @@ impl App {
         let dialog = self.dialog.take().filter(|_| code == KeyCode::Char('y'));
         match dialog {
             Some(Dialog::RemovePodcast) => self.remove_selected_podcast(),
-            Some(Dialog::DeleteFile { title, file }) => {
-                let mut actions = self.stop_file(&file);
-                actions.push(Action::DeleteFile { title, file });
-                actions
-            }
+            Some(Dialog::DeleteFile { file, .. }) => self.delete_file(&file),
             Some(Dialog::RemoveList) => self.remove_selected_list(),
             Some(Dialog::RemoveItem) => self.remove_selected_item(),
             Some(Dialog::RemoveTrack) => self.remove_selected_track(),
