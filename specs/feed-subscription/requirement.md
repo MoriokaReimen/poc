@@ -29,7 +29,7 @@ The Podcasts tab lists the subscribed podcasts and their episodes, and `library.
 - FR-11: Episodes are sorted by date, newest first; those without a date come last, in feed order. The right-hand text is the UTC date as `YYYY-MM-DD`, or nothing without a date.
 
 ### Removing
-- FR-12: `x` on a podcast opens a confirmation dialog with the title `Remove podcast` and the question `Remove "<title>"?`. The question is cut as in C-12 if needed.
+- FR-12: `x` on a podcast opens a confirmation dialog with the title `Remove podcast` and the question `Remove "<title>"?`. A long title is cut as in C-25.
 - FR-13: Confirming removes the podcast and shows `Removed: <title>`. The selection goes to the next podcast, or to the last one.
 
 ### Keeping

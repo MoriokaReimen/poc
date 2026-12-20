@@ -59,7 +59,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 - C-10: The accent color is cyan in the dark theme and blue in the light theme. It is used for panel and dialog titles. The selected tab and the selected list item are shown in reversed video, so that color is never the only sign.
 
 - C-24: A list row has three parts: a marker at column 3 (`•` or a space), the title from column 5, and an optional right-hand text that ends at column `W`-2. At least two spaces separate the title from the right-hand text; a longer title is cut as in C-12. The reversed video of the selected row covers columns 3 to `W`-2.
-- C-25: Input and confirmation dialogs are 60 columns wide and 4 rows high, and centered on the screen. Their first row holds the input or the question, the second row the keys. An input that is wider than the dialog shows its end. `Backspace` deletes the last character.
+- C-25: Input and confirmation dialogs are 60 columns wide and 4 rows high, and centered on the screen. Their first row holds the input or the question, the second row the keys. An input that is wider than the dialog shows its end. When a question is too wide, only the title or name in it is cut, as in C-12, so that the rest of the question stays visible. `Backspace` deletes the last character.
 
 ## Text and messages
 
