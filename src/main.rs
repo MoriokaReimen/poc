@@ -2,8 +2,10 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
+use std::env;
 use std::fmt::Display;
-use std::io::{self, IsTerminal, Write, stdout};
+use std::fs;
+use std::io::{self, IsTerminal, stdout};
 use std::mem;
 use std::panic;
 use std::process::ExitCode;
@@ -11,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use poc::{App, Event, Screen, Signal, run};
+use poc::{App, Config, Event, Screen, Signal, run, write_error};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::{cursor::Show, event, execute};
 use ratatui::layout::Size;
@@ -27,7 +29,7 @@ struct RealScreen {
 }
 
 impl Screen for RealScreen {
-    fn draw(&mut self, app: &App) -> io::Result<()> {
+    fn draw(&mut self, app: &mut App) -> io::Result<()> {
         if let Err(error) = self.terminal.draw(|frame| app.draw(frame)) {
             // Reported as the next event, so that `next_event` can prefer a signal to it.
             self.events.send(Err(error)).map_err(io::Error::other)?;
@@ -42,12 +44,32 @@ impl Screen for RealScreen {
 }
 
 fn main() -> ExitCode {
-    if let Some(argument) = std::env::args_os().nth(1) {
+    if let Some(argument) = env::args_os().nth(1) {
         return fail(
             format_args!("unexpected argument: {}", argument.display()),
             2,
         );
     }
+    match load_config() {
+        Ok(config) => start(config),
+        Err(message) => fail(message, 1),
+    }
+}
+
+/// Reads the configuration file, and returns the error message when that fails.
+fn load_config() -> Result<Config, String> {
+    let path = Config::path(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME"))
+        .ok_or("HOME is not set")?;
+    let text = match fs::read_to_string(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+        text => text.map_err(|error| format!("{}: {error}", path.display()))?,
+    };
+    Config::parse(&text)
+        .map_err(|error| format!("{}:{}: {}", path.display(), error.line, error.reason))
+}
+
+/// Runs the app in the terminal until it ends, and returns the exit code of the program.
+fn start(config: Config) -> ExitCode {
     if !io::stdin().is_terminal() || !stdout().is_terminal() {
         return fail("not a terminal", 1);
     }
@@ -64,7 +86,7 @@ fn main() -> ExitCode {
                 events: sender,
             };
             let code = run(
-                App::new(size),
+                App::new(size, config),
                 &mut screen,
                 || next_event(&events),
                 &mut io::stderr(),
@@ -152,8 +174,7 @@ fn start_terminal() -> io::Result<(DefaultTerminal, Size)> {
 
 /// Writes `poc: <message>` to stderr and returns `code`.
 fn fail(message: impl Display, code: u8) -> ExitCode {
-    // Not `eprintln!`, which panics when stderr cannot be written to.
-    let _ = writeln!(io::stderr(), "poc: {message}");
+    write_error(&mut io::stderr(), message);
     ExitCode::from(code)
 }
 

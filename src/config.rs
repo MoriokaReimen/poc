@@ -1,0 +1,181 @@
+//! The configuration file: its settings, its mistakes and its location.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use ratatui::style::Color;
+use serde::Deserialize;
+
+/// The settings of the user.
+///
+/// [`Config::default`] holds the values that apply when the file or a key is missing.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// The key `theme`.
+    pub theme: Theme,
+}
+
+/// The color theme, which sets only the accent color.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// `"dark"`: the accent color is cyan.
+    #[default]
+    Dark,
+    /// `"light"`: the accent color is blue.
+    Light,
+}
+
+impl Theme {
+    /// The color of panel and dialog titles.
+    pub(crate) fn accent(self) -> Color {
+        match self {
+            Self::Dark => Color::Cyan,
+            Self::Light => Color::Blue,
+        }
+    }
+}
+
+/// A mistake in the text of a configuration file.
+#[derive(Debug, PartialEq)]
+pub struct ConfigError {
+    /// The line of the mistake, counted from 1.
+    pub line: usize,
+    /// The message of the TOML parser. It may quote line breaks from the file.
+    pub reason: String,
+}
+
+impl Config {
+    /// Reads the settings from `text`, the content of a configuration file.
+    ///
+    /// A missing key gets its default value.
+    ///
+    /// # Errors
+    /// Returns the first mistake: invalid TOML, an unknown key or a value that is not allowed.
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        toml::from_str(text).map_err(|error| {
+            let start = error.span().map_or(0, |span| span.start);
+            let line_breaks = text.bytes().take(start).filter(|byte| *byte == b'\n');
+            ConfigError {
+                line: 1 + line_breaks.count(),
+                reason: error.message().to_owned(),
+            }
+        })
+    }
+
+    /// Returns the full path of the configuration file.
+    ///
+    /// The arguments are the values of the environment variables `XDG_CONFIG_HOME` and `HOME`.
+    /// An empty value counts as not set. Returns `None` when neither is set.
+    pub fn path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+        let directory =
+            |value: Option<OsString>| value.filter(|value| !value.is_empty()).map(PathBuf::from);
+        directory(xdg_config_home)
+            .or_else(|| directory(home).map(|home| home.join(".config")))
+            .map(|config_home| config_home.join("poc/config.toml"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn theme(text: &str) -> Theme {
+        Config::parse(text).unwrap().theme
+    }
+
+    #[track_caller]
+    fn assert_mistake(text: &str, line: usize, reason: &str) {
+        let reason = reason.to_owned();
+        assert_eq!(Config::parse(text), Err(ConfigError { line, reason }));
+    }
+
+    /// The path for these values of `XDG_CONFIG_HOME` and `HOME`.
+    fn path(xdg_config_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+        Config::path(xdg_config_home.map(Into::into), home.map(Into::into))
+    }
+
+    #[test]
+    fn fr_2_text_without_keys_gives_the_defaults() {
+        for text in ["", "  \n\t\n", "# theme = \"light\"", "\r\n"] {
+            assert_eq!(Config::parse(text), Ok(Config::default()), "{text:?}");
+        }
+        assert_eq!(Config::default().theme, Theme::Dark);
+    }
+
+    #[test]
+    fn fr_3_theme_is_read_with_any_line_ending() {
+        assert_eq!(theme("theme = \"light\""), Theme::Light);
+        assert_eq!(theme("theme = \"light\"\n"), Theme::Light);
+        assert_eq!(theme("# colors\r\ntheme = \"light\"\r\n"), Theme::Light);
+        assert_eq!(theme("theme = \"dark\"\n"), Theme::Dark);
+    }
+
+    #[test]
+    fn fr_4_unknown_theme_is_reported_with_its_line() {
+        let reason = "unknown variant `blue`, expected `dark` or `light`";
+        assert_mistake("theme = \"blue\"", 1, reason);
+        assert_mistake("\n\ntheme = \"blue\"\n", 3, reason);
+        assert_mistake("# colors\r\ntheme = \"blue\"\r\n", 2, reason);
+    }
+
+    #[test]
+    fn fr_4_theme_names_are_lowercase() {
+        assert_mistake(
+            "theme = \"Light\"",
+            1,
+            "unknown variant `Light`, expected `dark` or `light`",
+        );
+    }
+
+    #[test]
+    fn fr_4_duplicate_key_is_reported_at_the_second_one() {
+        assert_mistake("theme = \"dark\"\ntheme = \"light\"", 2, "duplicate key");
+    }
+
+    #[test]
+    fn fr_4_text_that_is_not_toml_is_reported_with_its_line() {
+        // The messages belong to the parser, so only the lines are checked.
+        for (text, line) in [("theme", 1), ("theme =\n", 1), ("\n[theme", 2)] {
+            let error = Config::parse(text).unwrap_err();
+            assert_eq!(error.line, line, "{text:?}");
+            assert_ne!(error.reason, "", "{text:?}");
+        }
+    }
+
+    #[test]
+    fn fr_5_unknown_key_is_a_mistake() {
+        let error = Config::parse("theme = \"dark\"\nthme = \"light\"\n").unwrap_err();
+        assert_eq!(error.line, 2);
+        // Later features extend the list of known keys that follows.
+        let start = "unknown field `thme`, expected ";
+        assert!(error.reason.starts_with(start), "{}", error.reason);
+    }
+
+    #[test]
+    fn fr_1_xdg_config_home_comes_before_home() {
+        let expected = Some(PathBuf::from("/xdg/poc/config.toml"));
+        assert_eq!(path(Some("/xdg"), Some("/home/me")), expected);
+        assert_eq!(path(Some("/xdg"), None), expected);
+    }
+
+    #[test]
+    fn fr_1_home_is_used_without_xdg_config_home() {
+        let expected = Some(PathBuf::from("/home/me/.config/poc/config.toml"));
+        assert_eq!(path(None, Some("/home/me")), expected);
+        assert_eq!(path(Some(""), Some("/home/me")), expected);
+    }
+
+    #[test]
+    fn fr_7_there_is_no_path_without_a_home() {
+        for (xdg_config_home, home) in [
+            (None, None),
+            (None, Some("")),
+            (Some(""), None),
+            (Some(""), Some("")),
+        ] {
+            assert_eq!(path(xdg_config_home, home), None);
+        }
+    }
+}
