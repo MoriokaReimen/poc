@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Delta</title>
+  <id>urn:delta</id>
+  <updated>2026-12-01T08:00:00Z</updated>
+  <entry>
+    <title>Only one</title>
+    <id>urn:delta:1</id>
+    <updated>2026-12-01T08:00:00Z</updated>
+    <link rel="enclosure" type="audio/mpeg" href="https://d.example/1.mp3"/>
+  </entry>
+</feed>

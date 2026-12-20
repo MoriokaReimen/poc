@@ -3,7 +3,7 @@ type: Contract
 title: App-wide contract
 description: Keys, screen layout, messages, files and exit codes that every feature follows.
 status: stable
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T11:19:24Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T11:31:32Z" }
 ---
 
 # App-wide contract
@@ -34,6 +34,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 | `<`, `>` | Speed down, up (0.5x to 2.0x) | `audio-playback` |
 | `p` | Add the selected item to a my list | `my-list` |
 | `J`, `K` | Move an item down, up inside a my list | `my-list` |
+| `e` | Rename the selected my list | `my-list` |
 | `r` | Check for updates now | `feed-update-check` |
 
 - C-2: While a dialog is open, only the keys of that dialog and `Ctrl+C` work. All other keys do nothing.
@@ -57,6 +58,9 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 - C-9: Resizing redraws the screen for the new size. The selected tab, the selection and an open dialog are kept.
 - C-10: The accent color is cyan in the dark theme and blue in the light theme. It is used for panel and dialog titles. The selected tab and the selected list item are shown in reversed video, so that color is never the only sign.
 
+- C-24: A list row has three parts: a marker at column 3 (`•` or a space), the title from column 5, and an optional right-hand text that ends at column `W`-2. At least two spaces separate the title from the right-hand text; a longer title is cut as in C-12. The reversed video of the selected row covers columns 3 to `W`-2.
+- C-25: Input and confirmation dialogs are 60 columns wide and 4 rows high, and centered on the screen. Their first row holds the input or the question, the second row the keys. An input that is wider than the dialog shows its end. `Backspace` deletes the last character.
+
 ## Text and messages
 
 - C-11: Text width is counted in terminal cells: a full-width character takes two. A full-width character is never cut in half.
@@ -64,6 +68,9 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 - C-13: Specs state screen text in English. From `ui-language` on, every screen text also exists in Japanese and Simplified Chinese. Text written to stderr is always English.
 - C-14: The status line starts at column 2. It shows the key hints, or a message in their place. A message stays until the next key press or the next message.
 - C-15: An error message has the form `<what failed>: <reason>`.
+
+- C-26: Text from outside POC (feeds, `yt-dlp`, servers, file names) is shown with every control character and line break replaced by a space.
+- C-27: Every error message in the status line is also added to the log file as one line: the UTC time as `YYYY-MM-DDTHH:MM:SSZ`, a space and the English message. At startup a log file larger than 1 MB is emptied. A log that cannot be written is ignored.
 
 ## Background work
 

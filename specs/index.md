@@ -15,3 +15,6 @@ description: Requirements for Podcast on Console features and the app-wide contr
 * [App shell](app-shell/requirement.md) - Start the app, switch between four empty tabs, show help and quit cleanly.
 * [Signal exit](signal-exit/requirement.md) - Restore the terminal when POC is stopped by a signal such as kill.
 * [Configuration file](config-file/requirement.md) - Read config.toml at startup, report mistakes in it, and choose a dark or light theme.
+* [UI language](ui-language/requirement.md) - Show the interface in English, Japanese or Simplified Chinese.
+* [Feed subscription](feed-subscription/requirement.md) - Subscribe to podcast feeds by URL, browse their episodes and remove them.
+* [Episode download](episode-download/requirement.md) - Download episodes in the background, several at once, with progress.

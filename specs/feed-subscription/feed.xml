@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Gamma 日本語</title>
+    <item><title>First</title><guid isPermaLink="false">g1</guid><pubDate>Tue, 01 Dec 2026 08:00:00 GMT</pubDate><enclosure url="https://c.example/1.mp3" length="1000" type="audio/mpeg"/></item>
+    <item><title>No date</title><guid isPermaLink="false">g2</guid><enclosure url="https://c.example/2.mp3" length="1000" type="audio/mpeg"/></item>
+    <item><title>Text only</title><guid isPermaLink="false">g3</guid><pubDate>Wed, 02 Dec 2026 08:00:00 GMT</pubDate></item>
+    <item><title>Third</title><guid isPermaLink="false">g4</guid><pubDate>Thu, 03 Dec 2026 08:00:00 GMT</pubDate><enclosure url="https://c.example/4.m4a" length="1000" type="audio/mp4"/></item>
+  </channel>
+</rss>
