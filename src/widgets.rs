@@ -148,14 +148,21 @@ fn count_fitting<'a>(symbols: impl Iterator<Item = &'a &'a str>, mut free: usize
 /// so that at least two spaces are before `right`; an empty `right` takes no space.
 pub(crate) fn list_row(marked: bool, title: &str, right: &str, row_width: usize) -> String {
     let marker = if marked { '•' } else { ' ' };
+    spread(&format!("{marker} {title}"), right, row_width)
+}
+
+/// Returns `left` and `right` at the two ends of a row that is exactly `row_width` cells wide.
+///
+/// `left` is cut so that at least two spaces are before `right`; an empty `right` takes no space.
+pub(crate) fn spread(left: &str, right: &str, row_width: usize) -> String {
     let right = match right {
         "" => String::new(),
         right => format!("  {right}"),
     };
-    let free = row_width.saturating_sub(2 + width(&right));
-    let title = cut(title, free);
-    let gap = " ".repeat(free.saturating_sub(width(&title)));
-    format!("{marker} {title}{gap}{right}")
+    let free = row_width.saturating_sub(width(&right));
+    let left = cut(left, free);
+    let gap = " ".repeat(free.saturating_sub(width(&left)));
+    format!("{left}{gap}{right}")
 }
 
 /// Moves the selection of a list with `count` items when `code` is a key for that.

@@ -6,15 +6,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 
+use crate::audio::DeviceOutput;
 use crate::download::{file_name, part_name};
 use crate::files::{MEDIA, delete_media};
-use crate::{DownloadError, Event, Library, append_log, download, load_feed, save_library};
+use crate::{
+    AudioPlayer, DownloadError, Event, Library, PlaybackCommand, append_log, download, load_feed,
+    save_library,
+};
 
 /// How long loading a feed may take in total.
 const FEED_TIMEOUT: Duration = Duration::from_secs(30);
@@ -22,6 +26,9 @@ const FEED_TIMEOUT: Duration = Duration::from_secs(30);
 const SILENCE: Duration = Duration::from_secs(30);
 /// The shortest time between two progress events of a download.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+/// How often the player looks for a device that has failed. It is longer than the sound that waits
+/// for the device.
+const OUTPUT_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Work that the app wants done outside the UI thread. Results come back as [`Event`]s.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +60,8 @@ pub enum Action {
         /// The name of the file.
         file: String,
     },
+    /// Give this command to the audio player. Commands are done in the order of the calls.
+    Playback(PlaybackCommand),
 }
 
 /// Does the actions of the app, so tests can pass in a fake.
@@ -81,6 +90,7 @@ pub struct BackgroundWorker {
     disk_thread: Option<JoinHandle<Option<String>>>,
     save_error: Option<String>,
     log: Sender<String>,
+    player: Sender<PlaybackCommand>,
     events: Sender<io::Result<Event>>,
 }
 
@@ -99,7 +109,8 @@ enum DiskWork {
 }
 
 impl BackgroundWorker {
-    /// Starts the threads that work on files and log.
+    /// Starts the threads that work on files, log and play. No audio device is opened before the
+    /// first [`PlaybackCommand::Play`].
     ///
     /// `data_dir` is the existing directory of `library.json`. `state_dir` is the directory of the
     /// log file; without one, nothing is logged. Results are sent to `events`; once its receiver
@@ -121,6 +132,10 @@ impl BackgroundWorker {
                 }
             });
         }
+        let (player, commands) = channel();
+        let output = Box::new(DeviceOutput::default());
+        let audio = AudioPlayer::new(data_dir.join(MEDIA), output, events.clone());
+        thread::spawn(move || play(audio, &commands));
         Self {
             data_dir,
             name_prefix: Utc::now().timestamp_micros(),
@@ -129,6 +144,7 @@ impl BackgroundWorker {
             disk_thread: Some(disk_thread),
             save_error: None,
             log,
+            player,
             events,
         }
     }
@@ -175,6 +191,17 @@ impl BackgroundWorker {
             let time = Utc::now();
             let _ = events.send(Ok(Event::DownloadFinished { id, time, result }));
         });
+    }
+}
+
+/// Does the `commands` in order until their sender is dropped.
+fn play(mut player: AudioPlayer, commands: &Receiver<PlaybackCommand>) {
+    loop {
+        match commands.recv_timeout(OUTPUT_CHECK_INTERVAL) {
+            Ok(command) => player.handle(command),
+            Err(RecvTimeoutError::Timeout) => player.check_output(),
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
     }
 }
 
@@ -245,6 +272,9 @@ impl Worker for BackgroundWorker {
             }
             Action::DeleteFile { title, file } => {
                 self.work_on_disk(DiskWork::Delete { title, file });
+            }
+            Action::Playback(command) => {
+                let _ = self.player.send(command);
             }
         }
     }

@@ -41,10 +41,8 @@ impl App {
     /// Handles a key of the Downloads tab while no dialog is open.
     pub(super) fn handle_downloads_key(&mut self, code: KeyCode) -> Vec<Action> {
         match code {
-            KeyCode::Char('d') => {
-                let item = self.selected_download().map(|item| item.key);
-                item.map_or_else(Vec::new, |item| self.request_download(item))
-            }
+            KeyCode::Char('d') => self.with_selected_download(Self::request_download),
+            KeyCode::Enter => self.with_selected_download(Self::play),
             KeyCode::Char('x') => self.remove_selected_download(),
             _ => {
                 let count = self.listed_downloads().len();
@@ -52,6 +50,19 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// Calls `work` with the selected item, and keeps it selected when that moves its row.
+    fn with_selected_download(
+        &mut self,
+        work: fn(&mut Self, ItemKey) -> Vec<Action>,
+    ) -> Vec<Action> {
+        let Some(item) = self.selected_download().map(|item| item.key) else {
+            return Vec::new();
+        };
+        let actions = work(self, item.clone());
+        self.reselect_download(&item);
+        actions
     }
 
     /// Cancels or forgets the selected download, or asks whether to delete the selected file.
@@ -73,21 +84,22 @@ impl App {
     /// Takes the download of `item` out of the queue, and returns the action that stops it if it
     /// runs.
     fn cancel_download(&mut self, item: &ItemKey) -> Option<Action> {
+        self.forget_wanted(item);
         let download = self.queue.remove(item)?;
         matches!(download.state, DownloadState::Running { .. })
             .then_some(Action::CancelDownload(download.id))
     }
 
-    /// Returns the actions that stop the download of `item` and delete its file.
+    /// Returns the actions that stop playing and downloading `item` and delete its file.
     pub(super) fn discard(&mut self, item: &Item) -> Vec<Action> {
         let delete = item.state.file.clone().map(|file| Action::DeleteFile {
             title: item.title.to_owned(),
             file,
         });
-        self.cancel_download(&item.key)
-            .into_iter()
-            .chain(delete)
-            .collect()
+        let mut actions = self.stop(&item.key);
+        actions.extend(self.cancel_download(&item.key));
+        actions.extend(delete);
+        actions
     }
 
     /// Adds a download of `item` unless it is downloaded, queued or running.
@@ -124,6 +136,7 @@ impl App {
                 let Some(item) = self.queue.fail(id) else {
                     return Vec::new();
                 };
+                self.forget_wanted(&item);
                 let title = self.title(&item);
                 self.show_error(|texts| (texts.cannot_download)(&title, &reason(texts, &error)))
             }
@@ -139,7 +152,8 @@ impl App {
         file: DownloadedFile,
     ) -> Vec<Action> {
         let item = self.queue.finish(id);
-        let Some(state) = item.as_ref().and_then(|item| self.library.state_mut(item)) else {
+        let found = item.and_then(|item| Some((self.library.state_mut(&item)?, item)));
+        let Some((state, item)) = found else {
             // It was cancelled too late. No item belongs to the file, so its name is the title.
             return vec![Action::DeleteFile {
                 title: file.name.clone(),
@@ -149,12 +163,14 @@ impl App {
         state.file = Some(file.name);
         state.size = Some(file.size);
         state.downloaded_at = Some(time);
-        let title = item.map_or_else(String::new, |item| self.title(&item));
+        let title = self.title(&item);
         self.show(&(self.texts.download_finished)(&title));
-        vec![Action::SaveLibrary(self.library.clone())]
+        let mut actions = vec![Action::SaveLibrary(self.library.clone())];
+        actions.extend(self.play_if_wanted(item));
+        actions
     }
 
-    fn title(&self, item: &ItemKey) -> String {
+    pub(super) fn title(&self, item: &ItemKey) -> String {
         let item = self.library.item(item);
         item.map_or_else(String::new, |item| item.title.to_owned())
     }
@@ -189,11 +205,15 @@ impl App {
                 Some(progress_text(received, total))
             }
             Some(DownloadState::Failed) => Some(texts.failed.to_owned()),
-            None => item
-                .state
-                .file
-                .as_ref()
-                .map(|_| texts.downloaded.to_owned()),
+            None => item.state.file.as_ref().map(|_| {
+                let played = item.state.played_at.is_some();
+                let text = if played {
+                    texts.played
+                } else {
+                    texts.downloaded
+                };
+                text.to_owned()
+            }),
         }
     }
 

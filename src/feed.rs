@@ -13,6 +13,7 @@ use feed_rs::parser::Builder;
 use ureq::Agent;
 use ureq::http::Uri;
 
+use crate::panics::contain;
 use crate::{Episode, ItemState, Podcast};
 
 /// The largest feed that is loaded, in bytes.
@@ -53,6 +54,10 @@ pub(crate) fn feed_url(text: &str) -> Option<&str> {
 /// # Errors
 /// Returns [`LoadError::NotAFeed`] or [`LoadError::NoAudio`].
 pub fn parse_feed(url: &str, content: &[u8]) -> Result<Podcast, LoadError> {
+    contain(|| read_podcast(url, content)).unwrap_or(Err(LoadError::NotAFeed))
+}
+
+fn read_podcast(url: &str, content: &[u8]) -> Result<Podcast, LoadError> {
     let feed = read_feed(url, content)?;
     let mut episodes: Vec<Episode> = feed.entries.into_iter().filter_map(episode).collect();
     if episodes.is_empty() {

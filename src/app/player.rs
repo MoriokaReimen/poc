@@ -1,0 +1,385 @@
+//! The player: what is loaded, its keys, and the player panel.
+
+use chrono::{DateTime, Utc};
+use ratatui::crossterm::event::KeyCode;
+
+use super::App;
+use crate::text::Texts;
+use crate::widgets::{clean, spread};
+use crate::{Action, Event, ItemKey, PlayError, PlaybackCommand};
+
+/// The cells of the bar that shows the position.
+const BAR_WIDTH: u64 = 20;
+
+/// What plays, and how.
+pub(super) struct Player {
+    loaded: Option<Loaded>,
+    /// The item to play when its download finishes.
+    wanted: Option<ItemKey>,
+    /// In tenths, from 5 to 20.
+    speed: u8,
+    /// In percent.
+    volume: u8,
+    /// The ID of the next playback.
+    next_id: u64,
+}
+
+/// The item that is playing or paused.
+struct Loaded {
+    id: u64,
+    item: ItemKey,
+    paused: bool,
+    /// How many seeks were asked for.
+    seeks: u64,
+    /// In seconds.
+    position: u64,
+    /// In seconds. It is unknown until the file is open, and for some files also after that.
+    length: Option<u64>,
+}
+
+impl Player {
+    /// Creates a player without a loaded item.
+    pub(super) fn new() -> Self {
+        Self {
+            loaded: None,
+            wanted: None,
+            speed: 10,
+            volume: 100,
+            next_id: 0,
+        }
+    }
+
+    /// The loaded item if its playback has this `id`. Events of earlier ones can come late.
+    fn loaded_as(&mut self, id: u64) -> Option<&mut Loaded> {
+        self.loaded.as_mut().filter(|loaded| loaded.id == id)
+    }
+}
+
+impl App {
+    /// Handles `code` if it is a key of the player, and otherwise returns `None`.
+    pub(super) fn handle_player_key(&mut self, code: KeyCode) -> Option<Vec<Action>> {
+        Some(match code {
+            KeyCode::Char(' ') => self.toggle_pause(),
+            KeyCode::Char('h') | KeyCode::Left => self.seek(|position| position.saturating_sub(10)),
+            KeyCode::Char('l') | KeyCode::Right => self.seek(|position| position + 30),
+            _ => return self.handle_sound_key(code),
+        })
+    }
+
+    /// Handles `code` if it is a key for the speed or the volume, which also work without an item.
+    fn handle_sound_key(&mut self, code: KeyCode) -> Option<Vec<Action>> {
+        let Player { speed, volume, .. } = self.player;
+        Some(match code {
+            KeyCode::Char('<') => self.set_speed((speed - 1).max(5)),
+            KeyCode::Char('>') => self.set_speed((speed + 1).min(20)),
+            KeyCode::Char('-') => self.set_volume(volume.saturating_sub(5)),
+            KeyCode::Char('+') => self.set_volume((volume + 5).min(100)),
+            _ => return None,
+        })
+    }
+
+    fn toggle_pause(&mut self) -> Vec<Action> {
+        let Some(loaded) = &mut self.player.loaded else {
+            return Vec::new();
+        };
+        loaded.paused = !loaded.paused;
+        if !loaded.paused {
+            return vec![Action::Playback(PlaybackCommand::Resume)];
+        }
+        let mut actions = vec![Action::Playback(PlaybackCommand::Pause)];
+        actions.extend(self.save_position());
+        actions
+    }
+
+    /// Goes to the position that `target` makes of the current one, both in seconds.
+    fn seek(&mut self, target: impl Fn(u64) -> u64) -> Vec<Action> {
+        let Some(loaded) = &mut self.player.loaded else {
+            return Vec::new();
+        };
+        let position = target(loaded.position);
+        loaded.seeks += 1;
+        loaded.position = position.min(loaded.length.unwrap_or(u64::MAX));
+        // Not the limited position: the length is rounded down, and only the player knows the end.
+        vec![Action::Playback(PlaybackCommand::Seek(position))]
+    }
+
+    fn set_speed(&mut self, speed: u8) -> Vec<Action> {
+        self.player.speed = speed;
+        self.change_loaded(PlaybackCommand::SetSpeed(speed))
+    }
+
+    fn set_volume(&mut self, volume: u8) -> Vec<Action> {
+        self.player.volume = volume;
+        self.change_loaded(PlaybackCommand::SetVolume(volume))
+    }
+
+    fn change_loaded(&self, command: PlaybackCommand) -> Vec<Action> {
+        let loaded = self.player.loaded.iter();
+        loaded.map(|_| Action::Playback(command.clone())).collect()
+    }
+
+    /// Plays `item`, after its download if it is not downloaded. The loaded item just goes on.
+    pub(super) fn play(&mut self, item: ItemKey) -> Vec<Action> {
+        self.player.wanted = None;
+        if self.is_loaded(&item) {
+            return Vec::new();
+        }
+        let state = self.library.item(&item).map(|item| item.state);
+        if state.is_some_and(|state| state.file.is_none()) {
+            self.player.wanted = Some(item.clone());
+            return self.request_download(item);
+        }
+        self.start_playing(item)
+    }
+
+    fn is_loaded(&self, item: &ItemKey) -> bool {
+        let loaded = self.player.loaded.as_ref();
+        loaded.is_some_and(|loaded| loaded.item == *item)
+    }
+
+    /// Plays `item` instead of the loaded one, if it is downloaded.
+    fn start_playing(&mut self, item: ItemKey) -> Vec<Action> {
+        let Some(state) = self.library.item(&item).map(|item| item.state.clone()) else {
+            return Vec::new();
+        };
+        let Some(file) = state.file else {
+            return Vec::new();
+        };
+        let mut actions: Vec<Action> = self.save_position().into_iter().collect();
+        let player = &mut self.player;
+        let id = player.next_id;
+        player.next_id += 1;
+        player.loaded = Some(Loaded {
+            id,
+            item,
+            paused: false,
+            seeks: 0,
+            position: state.position,
+            length: None,
+        });
+        actions.push(Action::Playback(PlaybackCommand::Play {
+            id,
+            file,
+            position: state.position,
+            speed: player.speed,
+            volume: player.volume,
+        }));
+        actions
+    }
+
+    /// Plays `item`, whose download has just finished, if that was the last request to play.
+    pub(super) fn play_if_wanted(&mut self, item: ItemKey) -> Vec<Action> {
+        if self.player.wanted.as_ref() != Some(&item) {
+            return Vec::new();
+        }
+        self.player.wanted = None;
+        self.start_playing(item)
+    }
+
+    /// Forgets the request to play `item` after its download, because there is none any more.
+    pub(super) fn forget_wanted(&mut self, item: &ItemKey) {
+        self.player.wanted.take_if(|wanted| wanted == item);
+    }
+
+    /// Stops the loaded item if it plays `file`, which is about to be deleted.
+    pub(super) fn stop_file(&mut self, file: &str) -> Vec<Action> {
+        let Some(loaded) = &self.player.loaded else {
+            return Vec::new();
+        };
+        let item = self.library.item(&loaded.item);
+        let item = item.filter(|item| item.state.file.as_deref() == Some(file));
+        let item = item.map(|item| item.key);
+        item.map_or_else(Vec::new, |item| self.stop(&item))
+    }
+
+    /// Stops `item` if it is loaded, and saves its position if it is still in the library.
+    pub(super) fn stop(&mut self, item: &ItemKey) -> Vec<Action> {
+        if !self.is_loaded(item) {
+            return Vec::new();
+        }
+        let save = self.save_position();
+        self.player.loaded = None;
+        let stop = Action::Playback(PlaybackCommand::Stop);
+        [stop].into_iter().chain(save).collect()
+    }
+
+    /// Writes the position of the loaded item to the library, and returns the action that saves it
+    /// unless it is already saved.
+    pub(super) fn save_position(&mut self) -> Option<Action> {
+        let loaded = self.player.loaded.as_ref()?;
+        let state = self.library.state_mut(&loaded.item)?;
+        if state.position == loaded.position {
+            return None;
+        }
+        state.position = loaded.position;
+        Some(Action::SaveLibrary(self.library.clone()))
+    }
+
+    /// Handles what the audio player reports. Other events do nothing.
+    pub(super) fn handle_playback_event(&mut self, event: Event) -> Vec<Action> {
+        match event {
+            Event::PlaybackProgress {
+                id,
+                seeks,
+                position,
+                length,
+            } => self.playback_progress(id, seeks, position, length),
+            Event::PlaybackEnded { id, time } => self.playback_ended(id, time),
+            Event::PlaybackFailed { id, error } => self.playback_failed(id, &error),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Handles the news that the playback `id` has reached `position` after `seeks` seeks.
+    fn playback_progress(
+        &mut self,
+        id: u64,
+        seeks: u64,
+        position: u64,
+        length: Option<u64>,
+    ) -> Vec<Action> {
+        // In 10 seconds, the position moves by the speed in tenths.
+        let interval = u64::from(self.player.speed);
+        let loaded = self.player.loaded_as(id);
+        let Some(loaded) = loaded.filter(|loaded| loaded.seeks == seeks) else {
+            return Vec::new();
+        };
+        loaded.position = position;
+        loaded.length = length;
+        let saved = self.library.item(&loaded.item);
+        let saved = saved.map_or(0, |item| item.state.position);
+        if saved.abs_diff(position) < interval {
+            return Vec::new();
+        }
+        self.save_position().into_iter().collect()
+    }
+
+    /// Handles the end of the file of the playback `id` at `time`.
+    fn playback_ended(&mut self, id: u64, time: DateTime<Utc>) -> Vec<Action> {
+        if self.player.loaded_as(id).is_none() {
+            return Vec::new();
+        }
+        let loaded = self.player.loaded.take();
+        let Some(state) = loaded.and_then(|loaded| self.library.state_mut(&loaded.item)) else {
+            return Vec::new();
+        };
+        state.position = 0;
+        state.played_at = Some(time);
+        vec![Action::SaveLibrary(self.library.clone())]
+    }
+
+    /// Handles the failure of the playback `id`.
+    fn playback_failed(&mut self, id: u64, error: &PlayError) -> Vec<Action> {
+        let Some(loaded) = self.player.loaded_as(id) else {
+            return Vec::new();
+        };
+        let item = loaded.item.clone();
+        let save = self.save_position();
+        self.player.loaded = None;
+        let title = self.title(&item);
+        let mut actions =
+            self.show_error(|texts| (texts.cannot_play)(&title, &reason(texts, error)));
+        actions.extend(save);
+        actions
+    }
+
+    /// The text of the player panel, `width` cells wide.
+    pub(super) fn player_text(&self, width: usize) -> String {
+        let Player { speed, volume, .. } = self.player;
+        let Some(loaded) = &self.player.loaded else {
+            return self.texts.nothing_is_playing.to_owned();
+        };
+        let symbol = if loaded.paused { '‖' } else { '▶' };
+        let left = format!("{symbol} {}", clean(&self.title(&loaded.item)));
+        let bar = bar(loaded.position, loaded.length);
+        let position = time_text(loaded.position);
+        let length = loaded.length.map_or("--:--".to_owned(), time_text);
+        let (whole, tenth) = (speed / 10, speed % 10);
+        let vol = self.texts.vol;
+        let right = format!("{bar}  {position} / {length}  {whole}.{tenth}x  {vol} {volume}%");
+        spread(&left, &right, width)
+    }
+}
+
+/// Returns why an item cannot be played, in the language of `texts`.
+fn reason(texts: &Texts, error: &PlayError) -> String {
+    match error {
+        PlayError::UnsupportedFormat => texts.unsupported_format.to_owned(),
+        PlayError::FileNotFound => texts.file_not_found.to_owned(),
+        PlayError::NoDevice => texts.no_audio_device.to_owned(),
+        PlayError::DeviceStopped => texts.audio_device_stopped.to_owned(),
+        PlayError::Other(message) => message.clone(),
+    }
+}
+
+/// Returns `seconds` as `<m>:<ss>`, or as `<h>:<mm>:<ss>` from one hour on.
+fn time_text(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match hours {
+        0 => format!("{minutes}:{seconds:02}"),
+        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+}
+
+/// Returns the bar of [`BAR_WIDTH`] cells for a position in an item of `length`, both in seconds.
+///
+/// The played part is rounded down and never longer than the bar. An unknown length or one of 0
+/// gives an empty bar.
+fn bar(position: u64, length: Option<u64>) -> String {
+    let length = length.filter(|&length| length > 0);
+    let played = length.map_or(0, |length| {
+        u128::from(position.min(length)) * u128::from(BAR_WIDTH) / u128::from(length)
+    });
+    (0..u128::from(BAR_WIDTH))
+        .map(|cell| if cell < played { '━' } else { '─' })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fr_17_times_have_hours_only_from_one_hour_on() {
+        for (seconds, expected) in [
+            (0, "0:00"),
+            (5, "0:05"),
+            (59, "0:59"),
+            (60, "1:00"),
+            (754, "12:34"),
+            (3599, "59:59"),
+            (3600, "1:00:00"),
+            (3725, "1:02:05"),
+            (36_000, "10:00:00"),
+            (360_000, "100:00:00"),
+        ] {
+            assert_eq!(time_text(seconds), expected, "{seconds}");
+        }
+    }
+
+    #[test]
+    fn fr_16_played_part_of_the_bar_is_rounded_down() {
+        for (position, length, played) in [
+            (0, 2700, 0),
+            (134, 2700, 0),
+            (135, 2700, 1),
+            (754, 2700, 5),
+            (2699, 2700, 19),
+            (2700, 2700, 20),
+            // The length in a file can be wrong.
+            (9999, 2700, 20),
+            (1, 1, 20),
+            (u64::MAX, u64::MAX, 20),
+        ] {
+            let expected = "━".repeat(played) + &"─".repeat(20 - played);
+            assert_eq!(bar(position, Some(length)), expected, "{position}/{length}");
+        }
+    }
+
+    #[test]
+    fn fr_17_bar_is_empty_without_a_length() {
+        for length in [None, Some(0)] {
+            assert_eq!(bar(5, length), "─".repeat(20), "{length:?}");
+        }
+    }
+}

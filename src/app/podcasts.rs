@@ -9,7 +9,7 @@ use super::{App, Dialog};
 use crate::feed::feed_url;
 use crate::text::Texts;
 use crate::widgets::{PANEL_MARGIN, clean, cut, fit_question, list, list_row, move_selection};
-use crate::{Action, LoadError, Podcast};
+use crate::{Action, ItemKey, LoadError, Podcast};
 
 impl App {
     /// The podcast that is selected in the podcast list. Its episodes are the episode list.
@@ -39,20 +39,25 @@ impl App {
         let count = self.selected_podcast().map_or(0, |p| p.episodes.len());
         match (&mut self.episodes, code) {
             (_, KeyCode::Esc) => self.episodes = None,
-            (_, KeyCode::Char('d')) => return self.request_selected_episode(),
+            (_, KeyCode::Char('d')) => {
+                let item = self.selected_episode();
+                return item.map_or_else(Vec::new, |item| self.request_download(item));
+            }
+            (_, KeyCode::Enter) => {
+                let item = self.selected_episode();
+                return item.map_or_else(Vec::new, |item| self.play(item));
+            }
             (Some(episodes), _) => move_selection(episodes, count, code),
             (None, _) => {}
         }
         Vec::new()
     }
 
-    fn request_selected_episode(&mut self) -> Vec<Action> {
-        let selected = self.episodes.as_ref().and_then(ListState::selected);
-        let item = selected.and_then(|index| {
-            let podcast = self.selected_podcast()?;
-            Some(podcast.item(podcast.episodes.get(index)?).key)
-        });
-        item.map_or_else(Vec::new, |item| self.request_download(item))
+    /// The episode that is selected in the open episode list.
+    fn selected_episode(&self) -> Option<ItemKey> {
+        let selected = self.episodes.as_ref()?.selected()?;
+        let podcast = self.selected_podcast()?;
+        Some(podcast.item(podcast.episodes.get(selected)?).key)
     }
 
     /// Handles a key while the dialog for a feed URL is open.

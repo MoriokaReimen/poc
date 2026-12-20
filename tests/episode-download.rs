@@ -44,6 +44,7 @@ fn set_downloaded(library: &mut Library, n: usize, size: u64) {
         file: Some(format!("e{n}.mp3")),
         size: Some(size),
         downloaded_at: Some(format!("2026-12-1{}T10:00:00Z", 9 - n).parse().unwrap()),
+        ..ItemState::default()
     };
 }
 
@@ -261,6 +262,7 @@ fn ac_2_finished_download_is_saved_and_shown() {
         file: Some("1-2.mp3".to_owned()),
         size: Some(1000),
         downloaded_at: Some(TIME.parse().unwrap()),
+        ..ItemState::default()
     };
     assert_eq!(actions, [Action::SaveLibrary(expected)]);
 }
@@ -673,6 +675,25 @@ fn fr_11_selection_follows_its_download_to_another_row() {
 
     assert_eq!(tui.row(4), list_row("E1", "1 MB"));
     assert_eq!(tui.selected_rows(), [4]);
+}
+
+/// `E2` moves from the failed downloads to the running ones.
+#[test]
+fn fr_11_selection_follows_a_download_that_is_requested_again() {
+    let mut tui = start();
+    let first = started(&tui.send(key('d')), "E1");
+    let second = started(&tui.type_text("jd"), "E2");
+    tui.send(failed(first, DownloadError::Status(500)));
+    tui.send(failed(second, DownloadError::Status(500)));
+    tui.type_text("4j");
+    assert_eq!(tui.row(4), list_row("E2", "failed"));
+    assert_eq!(tui.selected_rows(), [4]);
+
+    started(&tui.send(key('d')), "E2");
+
+    assert_eq!(tui.row(3), list_row("E2", "0 MB"));
+    assert_eq!(tui.row(4), list_row("E1", "failed"));
+    assert_eq!(tui.selected_rows(), [3]);
 }
 
 #[test]
