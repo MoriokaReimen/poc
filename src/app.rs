@@ -5,6 +5,7 @@ mod help;
 mod lists;
 mod player;
 mod podcasts;
+mod tracks;
 mod updates;
 
 use std::ops::ControlFlow;
@@ -31,6 +32,8 @@ const TAB_COUNT: usize = 4;
 const PODCASTS: usize = 0;
 /// The index of the My Lists tab.
 const LISTS: usize = 1;
+/// The index of the YouTube Music tab.
+const TRACKS: usize = 2;
 /// The index of the Downloads tab.
 const DOWNLOADS: usize = 3;
 
@@ -49,6 +52,8 @@ pub struct App {
     lists: ListState,
     /// The selection in the selected list, while it is open.
     items: Option<ListState>,
+    /// The selection in the YouTube Music tab.
+    tracks: ListState,
     /// The selection in the Downloads tab.
     downloads: ListState,
     queue: Queue,
@@ -76,6 +81,8 @@ enum Dialog {
     RemoveList,
     /// Asks whether to remove the selected item from the open list.
     RemoveItem,
+    /// Asks whether to remove the selected track.
+    RemoveTrack,
     /// Asks to which list `item` is added.
     ChooseList {
         item: ItemKey,
@@ -92,6 +99,8 @@ enum Input {
     NewList,
     /// The new name of the selected list.
     RenameList,
+    /// The URL of a track or playlist to add.
+    Track,
 }
 
 impl App {
@@ -110,6 +119,7 @@ impl App {
             episodes: None,
             lists: ListState::default().with_selected(Some(0)),
             items: None,
+            tracks: ListState::default().with_selected(Some(0)),
             downloads: ListState::default().with_selected(Some(0)),
             queue: Queue::new(config.download.parallel),
             player: Player::new(),
@@ -175,11 +185,10 @@ impl App {
     fn apply_result(&mut self, event: Event) -> Vec<Action> {
         match event {
             Event::FeedLoaded { url, result } => self.feed_loaded(&url, result),
+            Event::TracksLoaded { url, result } => self.tracks_loaded(&url, result),
             Event::Tick(time) => self.tick(time),
             Event::FeedChecked { id, result } => self.feed_checked(id, result),
-            Event::SaveFailed(reason) => {
-                self.show_error(|texts| (texts.cannot_save_library)(&reason))
-            }
+            Event::SaveFailed(reason) => self.save_failed(&reason),
             Event::DownloadProgress {
                 id,
                 received,
@@ -198,6 +207,10 @@ impl App {
             } => self.file_deleted(&title, &file, result),
             event => self.handle_playback_event(event),
         }
+    }
+
+    fn save_failed(&mut self, reason: &str) -> Vec<Action> {
+        self.show_error(|texts| (texts.cannot_save_library)(reason))
     }
 
     fn is_quit(&self, key: &KeyEvent) -> bool {
@@ -246,6 +259,7 @@ impl App {
                     Input::Podcast => self.submit_url(input),
                     Input::NewList => self.create_list(input),
                     Input::RenameList => self.rename_list(input),
+                    Input::Track => self.submit_track_url(input),
                 };
             }
             KeyCode::Esc => self.dialog = None,
@@ -269,6 +283,7 @@ impl App {
             }
             Some(Dialog::RemoveList) => self.remove_selected_list(),
             Some(Dialog::RemoveItem) => self.remove_selected_item(),
+            Some(Dialog::RemoveTrack) => self.remove_selected_track(),
             _ => Vec::new(),
         }
     }
@@ -293,8 +308,8 @@ impl App {
         match self.tab {
             PODCASTS => self.handle_podcasts_key(code),
             LISTS => self.handle_lists_key(code),
-            DOWNLOADS => self.handle_downloads_key(code),
-            _ => Vec::new(),
+            TRACKS => self.handle_tracks_key(code),
+            _ => self.handle_downloads_key(code),
         }
     }
 
@@ -373,6 +388,10 @@ impl App {
             self.draw_lists(frame, area);
             return;
         }
+        if self.tab == TRACKS && !self.library.tracks.is_empty() {
+            self.draw_tracks(frame, area);
+            return;
+        }
         if self.tab == DOWNLOADS && !self.listed_downloads().is_empty() {
             self.draw_downloads(frame, area);
             return;
@@ -393,6 +412,7 @@ impl App {
                     Input::Podcast => texts.add_podcast,
                     Input::NewList => texts.new_list,
                     Input::RenameList => texts.rename_list,
+                    Input::Track => texts.add_track_url,
                 };
                 let text = format!("{}\n{}", end(&clean(input), text_width), texts.input_keys);
                 (DIALOG_SIZE, title, text)
@@ -429,6 +449,7 @@ impl App {
                 let title = item.map_or_else(String::new, |item| self.title(&item));
                 (texts.remove_from_list, remove(&title))
             }
+            Some(Dialog::RemoveTrack) => (texts.remove_track, remove(self.selected_title())),
             _ => ("", String::new()),
         }
     }

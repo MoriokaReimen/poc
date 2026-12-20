@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use poc::{
     App, BackgroundWorker, Config, Event, Library, Screen, Signal, app_directory,
-    is_panic_contained, load_library, lock_data, prepare_log, prepare_media, run, write_error,
+    is_panic_contained, load_library, lock_data, prepare_log, prepare_media, run,
+    stop_every_yt_dlp, write_error,
 };
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::{cursor::Show, event, execute};
@@ -247,6 +248,7 @@ fn start_terminal() -> io::Result<(DefaultTerminal, Size)> {
     panic::set_hook(Box::new(move |info| {
         let _ = execute!(stdout(), Show);
         default_hook(info);
+        stop_every_yt_dlp();
         // A panic on a background thread would leave the app running on the restored terminal.
         process::exit(101);
     }));

@@ -14,6 +14,8 @@ mod queue;
 mod text;
 mod widgets;
 mod worker;
+mod youtube;
+mod ytdlp;
 
 use std::fmt::Display;
 use std::io::{self, Write};
@@ -34,11 +36,14 @@ pub use config::{Config, ConfigError, DownloadConfig, Language, Theme, UpdateCon
 pub use download::{DownloadError, DownloadedFile, download};
 pub use feed::{LoadError, load_feed, parse_feed};
 pub use files::{
-    app_directory, append_log, load_library, lock_data, prepare_log, prepare_media, save_library,
+    DataLock, app_directory, append_log, load_library, lock_data, prepare_log, prepare_media,
+    save_library,
 };
-pub use library::{Episode, ItemKey, ItemState, Library, List, Podcast};
+pub use library::{Episode, ItemKey, ItemState, Library, List, Podcast, Track};
 pub use panics::is_panic_contained;
 pub use worker::{Action, BackgroundWorker, Worker};
+pub use youtube::TrackSource;
+pub use ytdlp::{YtDlp, YtDlpError, stop_every_yt_dlp};
 
 /// What the run loop waits for.
 #[derive(Debug)]
@@ -53,6 +58,13 @@ pub enum Event {
         url: String,
         /// The podcast to add, or why there is none.
         result: Result<Podcast, LoadError>,
+    },
+    /// [`Action::LoadTracks`] has ended.
+    TracksLoaded {
+        /// The URL of the action, as the user entered it.
+        url: String,
+        /// The tracks of the URL in their order, without any state, or why there are none.
+        result: Result<Vec<Track>, YtDlpError>,
     },
     /// The time since the start of the program, from a clock that never goes back. Changes of the
     /// system time have no effect on it.
@@ -71,17 +83,18 @@ pub enum Event {
     },
     /// [`Action::SaveLibrary`] failed with this reason.
     SaveFailed(String),
-    /// More data has arrived for an [`Action::Download`]. The worker may leave some of these out.
+    /// More data has arrived for an [`Action::Download`] or [`Action::DownloadTrack`]. The worker
+    /// may leave some of these out.
     DownloadProgress {
         /// The ID of the action.
         id: u64,
         /// The bytes that have arrived so far.
         received: u64,
-        /// The size of the whole file, if the server says so.
+        /// The size of the whole file, if it is known.
         total: Option<u64>,
     },
-    /// [`Action::Download`] has ended. This can still arrive after [`Action::CancelDownload`], and
-    /// then even with a finished file, which nobody needs any more.
+    /// [`Action::Download`] or [`Action::DownloadTrack`] has ended. This can still arrive after
+    /// [`Action::CancelDownload`], and then even with a finished file, which nobody needs any more.
     DownloadFinished {
         /// The ID of the action.
         id: u64,

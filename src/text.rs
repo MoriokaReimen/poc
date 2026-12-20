@@ -108,6 +108,17 @@ pub(crate) struct Texts {
     pub(crate) new_episodes: fn(usize) -> String,
     /// Takes a title and a reason.
     pub(crate) cannot_update: fn(&str, &str) -> String,
+    pub(crate) add_track_url: &'static str,
+    /// Takes the input.
+    pub(crate) invalid_youtube_url: fn(&str) -> String,
+    /// Takes the number of added tracks.
+    pub(crate) added_tracks: fn(usize) -> String,
+    pub(crate) remove_track: &'static str,
+    /// Takes the URL of the installation guide.
+    pub(crate) yt_dlp_not_installed: fn(&str) -> String,
+    /// Takes the exit code.
+    pub(crate) yt_dlp_exited: fn(i32) -> String,
+    pub(crate) yt_dlp_timed_out: &'static str,
     /// Takes the size of the terminal and the smallest supported size.
     pub(crate) too_small: fn(Size, Size) -> String,
 }
@@ -188,6 +199,13 @@ const EN: Texts = Texts {
     checking_for_updates: "Checking for updates",
     new_episodes: |count| format!("New episodes: {count}"),
     cannot_update: |title, reason| format!("Cannot update {title}: {reason}"),
+    add_track_url: "Add YouTube Music URL",
+    invalid_youtube_url: |text| format!("Invalid YouTube URL: {text}"),
+    added_tracks: |count| format!("Added tracks: {count}"),
+    remove_track: "Remove track",
+    yt_dlp_not_installed: |url| format!("yt-dlp is not installed, see {url}"),
+    yt_dlp_exited: |code| format!("yt-dlp exited with {code}"),
+    yt_dlp_timed_out: "yt-dlp timed out",
     too_small: |size, min| format!("Terminal too small: {size} (need {min})"),
 };
 
@@ -269,6 +287,13 @@ const JA: Texts = Texts {
     checking_for_updates: "更新を確認しています",
     new_episodes: |count| format!("新しいエピソード: {count}"),
     cannot_update: |title, reason| format!("更新できません: {title}: {reason}"),
+    add_track_url: "YouTube MusicのURLを追加",
+    invalid_youtube_url: |text| format!("無効なYouTubeのURL: {text}"),
+    added_tracks: |count| format!("追加した曲: {count}"),
+    remove_track: "曲を削除",
+    yt_dlp_not_installed: |url| format!("yt-dlpがインストールされていません: {url}"),
+    yt_dlp_exited: |code| format!("yt-dlpが終了コード{code}で終了しました"),
+    yt_dlp_timed_out: "yt-dlpが応答しません",
     too_small: |size, min| format!("端末が小さすぎます: {size} ({min} が必要)"),
 };
 
@@ -348,6 +373,13 @@ const ZH_CN: Texts = Texts {
     checking_for_updates: "正在检查更新",
     new_episodes: |count| format!("新节目: {count}"),
     cannot_update: |title, reason| format!("无法更新 {title}: {reason}"),
+    add_track_url: "添加 YouTube Music 地址",
+    invalid_youtube_url: |text| format!("无效的 YouTube 地址: {text}"),
+    added_tracks: |count| format!("已添加曲目: {count}"),
+    remove_track: "删除曲目",
+    yt_dlp_not_installed: |url| format!("未安装 yt-dlp，请参阅 {url}"),
+    yt_dlp_exited: |code| format!("yt-dlp 已退出，代码 {code}"),
+    yt_dlp_timed_out: "yt-dlp 超时",
     too_small: |size, min| format!("终端太小: {size} (需要 {min})"),
 };
 

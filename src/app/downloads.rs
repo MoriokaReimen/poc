@@ -5,12 +5,13 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 
+use super::tracks::yt_dlp_reason;
 use super::{App, Dialog};
 use crate::library::Item;
 use crate::queue::{Download, DownloadState, progress_text, size_text};
 use crate::text::Texts;
 use crate::widgets::{PANEL_MARGIN, clean, list, list_row, move_selection};
-use crate::{Action, DownloadError, DownloadedFile, ItemKey, Podcast};
+use crate::{Action, DownloadError, DownloadedFile, ItemKey, Podcast, Track};
 
 impl App {
     /// The items of the Downloads tab, in the order of their rows.
@@ -98,13 +99,14 @@ impl App {
         actions
     }
 
-    /// Discards all episodes of `podcasts`, which are no longer in the library, and saves it.
-    pub(super) fn discard_all(&mut self, podcasts: &[Podcast]) -> Vec<Action> {
-        let mut actions = Vec::new();
-        for podcast in podcasts {
-            let items = podcast.episodes.iter().map(|e| podcast.item(e));
-            actions.extend(items.flat_map(|item| self.discard(&item)));
-        }
+    /// Discards all episodes of `podcasts` and all `tracks`, which are no longer in the library,
+    /// and saves it.
+    pub(super) fn discard_all(&mut self, podcasts: &[Podcast], tracks: &[Track]) -> Vec<Action> {
+        let episodes = podcasts
+            .iter()
+            .flat_map(|podcast| podcast.episodes.iter().map(|e| podcast.item(e)));
+        let items = episodes.chain(tracks.iter().map(Track::item));
+        let mut actions: Vec<Action> = items.flat_map(|item| self.discard(&item)).collect();
         actions.push(Action::SaveLibrary(self.library.clone()));
         actions.extend(self.start_downloads());
         actions
@@ -126,7 +128,10 @@ impl App {
         started
             .filter_map(|Download { id, item, .. }| {
                 let url = self.library.item(&item)?.url.to_owned();
-                Some(Action::Download { id, url })
+                Some(match item {
+                    ItemKey::Episode { .. } => Action::Download { id, url },
+                    ItemKey::Track { track } => Action::DownloadTrack { id, track },
+                })
             })
             .collect()
     }
@@ -200,7 +205,7 @@ impl App {
             return self.show_error(|texts| (texts.cannot_delete)(title, &reason));
         }
         let mut states = self.library.states_mut();
-        // There is none after its podcast was removed.
+        // There is none after its podcast or track was removed.
         let Some(state) = states.find(|state| state.file.as_deref() == Some(file)) else {
             return Vec::new();
         };
@@ -252,6 +257,7 @@ fn reason(texts: &Texts, error: &DownloadError) -> String {
     match error {
         DownloadError::Status(status) => format!("HTTP {status}"),
         DownloadError::Incomplete => texts.incomplete_file.to_owned(),
+        DownloadError::YtDlp(error) => yt_dlp_reason(texts, error),
         DownloadError::Other(message) => message.clone(),
     }
 }

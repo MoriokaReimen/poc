@@ -2,7 +2,7 @@
 //!
 //! The functions block, so the app calls them at startup or on a background thread only.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
@@ -37,18 +37,30 @@ pub fn app_directory(
         .map(|base| base.join("poc"))
 }
 
-/// Creates `data_dir` if needed and locks it for this process, until the returned file is dropped.
+/// The lock of a data directory, which is released when it is dropped.
+#[derive(Debug)]
+pub struct DataLock(File);
+
+impl Drop for DataLock {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a process that another thread is just starting has it
+        // open too for a moment, and would keep the lock.
+        let _ = self.0.unlock();
+    }
+}
+
+/// Creates `data_dir` if needed and locks it for this process, until the returned lock is dropped.
 ///
 /// # Errors
 /// Returns `already running` when the directory is locked, and `<path>: <reason>` when the lock
 /// file cannot be used.
-pub fn lock_data(data_dir: &Path) -> Result<File, String> {
+pub fn lock_data(data_dir: &Path) -> Result<DataLock, String> {
     let path = data_dir.join("poc.lock");
     let file = fs::create_dir_all(data_dir)
         .and_then(|()| File::create(&path))
         .map_err(|error| with_path(&path, error))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(DataLock(file)),
         Err(TryLockError::WouldBlock) => Err("already running".to_owned()),
         Err(TryLockError::Error(error)) => Err(with_path(&path, error)),
     }
@@ -95,7 +107,7 @@ pub fn save_library(data_dir: &Path, library: &Library) -> io::Result<()> {
 
 /// Prepares the directory `media` in `data_dir` at startup, before any download runs.
 ///
-/// Creates it if needed, deletes the `.part` files in it, and removes the file, the size and the
+/// Creates it if needed, deletes the `.part` files in it with what `yt-dlp` leaves next to them, and removes the file, the size and the
 /// download time of each item in `library` whose file is missing or whose file name is not allowed
 /// (see `media_path`). Other files in the directory stay.
 ///
@@ -105,7 +117,7 @@ pub fn prepare_media(data_dir: &Path, library: &mut Library) {
     let media = data_dir.join(MEDIA);
     let _ = fs::create_dir_all(&media);
     for entry in fs::read_dir(&media).into_iter().flatten().flatten() {
-        if entry.path().extension().is_some_and(|e| e == "part") {
+        if is_unfinished(&entry.path()) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -116,6 +128,13 @@ pub fn prepare_media(data_dir: &Path, library: &mut Library) {
             state.forget_file();
         }
     }
+}
+
+/// Whether the file at `path` is left over from a download. `yt-dlp` adds `.part`, `.ytdl` and
+/// `.part-Frag<n>` to the name that it gets.
+fn is_unfinished(path: &Path) -> bool {
+    let ending = path.extension().and_then(OsStr::to_str);
+    ending.is_some_and(|e| matches!(e, "part" | "ytdl") || e.starts_with("part-Frag"))
 }
 
 /// Returns the path of `file` in the directory `media` in `data_dir`.

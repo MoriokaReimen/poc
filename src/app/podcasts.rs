@@ -145,7 +145,7 @@ impl App {
         select_up_to(&mut self.podcasts, index, self.library.podcasts.len());
         self.updates.podcast_removed(&podcast.url);
         self.show(&(self.texts.removed)(&podcast.title));
-        self.discard_all(&[podcast])
+        self.discard_all(&[podcast], &[])
     }
 
     /// The question whether to remove the selected podcast, at most `max_width` cells wide.
