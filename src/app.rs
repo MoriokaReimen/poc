@@ -15,6 +15,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListState, Paragraph, Tabs};
 
 use self::deletions::Deletions;
@@ -22,8 +23,9 @@ use self::player::Player;
 use self::updates::Updates;
 use crate::queue::Queue;
 use crate::text::Texts;
+use crate::theme::{BANNER, Part};
 use crate::widgets::{
-    DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, fit_question, panel,
+    DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, fit_question, paint, panel,
 };
 use crate::{Action, Config, Event, ItemKey, Language, Library, Theme};
 
@@ -44,8 +46,8 @@ pub struct App {
     /// Index into the result of `tabs`.
     tab: usize,
     dialog: Option<Dialog>,
-    /// The message in the status line, in the language of the screen.
-    message: Option<String>,
+    /// The message in the status line, in the language of the screen, and whether it is an error.
+    message: Option<(String, bool)>,
     /// The selection in the podcast list.
     podcasts: ListState,
     /// The selection in the episode list of the selected podcast, while that list is open.
@@ -320,17 +322,22 @@ impl App {
 
     /// Shows a message in the status line. It may hold text from outside.
     fn show(&mut self, message: &str) {
-        self.message = Some(clean(message));
+        self.message = Some((clean(message), false));
     }
 
     /// Shows an error message like [`App::show`], and returns the action that logs it in English.
     fn show_error(&mut self, message: impl Fn(&Texts) -> String) -> Vec<Action> {
-        self.show(&message(self.texts));
+        self.message = Some((clean(&message(self.texts)), true));
         vec![Action::Log(clean(&message(Language::En.texts())))]
     }
 
     /// Draws the whole screen, or only the size message when the terminal is too small.
     pub fn draw(&mut self, frame: &mut Frame) {
+        self.draw_screen(frame);
+        paint(frame, self.theme);
+    }
+
+    fn draw_screen(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.size = area.as_size();
         if is_too_small(self.size) {
@@ -344,27 +351,54 @@ impl App {
             Constraint::Length(3),
             Constraint::Length(1),
         ]));
-        let texts = self.texts;
-        let labels = (1..)
-            .zip(tabs(texts))
-            .map(|(key, (title, _))| format!(" {key} {title} "));
+        self.draw_tab_bar(frame, tab_bar);
+        self.draw_content(frame, content);
+        let panel = panel(self.texts.player, self.theme);
+        let text = self.player_line(usize::from(player.width - PANEL_MARGIN));
+        frame.render_widget(Paragraph::new(text).block(panel), player);
+        self.draw_status(frame, status);
+        self.draw_open_dialog(frame);
+    }
+
+    /// Draws the tabs, and the banner of the theme after them if it fits.
+    fn draw_tab_bar(&self, frame: &mut Frame, area: Rect) {
+        let theme = self.theme;
+        let labels: Vec<Line> = (1..)
+            .zip(tabs(self.texts))
+            .map(|(key, (title, _))| {
+                let key = Span::styled(key.to_string(), theme.style(Part::TabNumber));
+                Line::from(vec![" ".into(), key, format!(" {title} ").into()])
+            })
+            .collect();
+        // The labels, one divider between each two, without the space at the end.
+        let tabs_width = labels.iter().map(Line::width).sum::<usize>() + labels.len() - 2;
         let tabs = Tabs::new(labels)
             .padding("", "")
             .select(self.tab)
             .highlight_style(Style::new().reversed());
-        frame.render_widget(tabs, tab_bar);
-        self.draw_content(frame, content);
-        let panel = panel(texts.player, self.theme.accent());
-        let text = self.player_text(usize::from(player.width - PANEL_MARGIN));
-        frame.render_widget(Paragraph::new(text).block(panel), player);
-        match &self.message {
-            Some(message) => {
-                let message = cut(message, usize::from(status.width - 1));
-                frame.render_widget(format!(" {message}"), status);
-            }
-            None => frame.render_widget(texts.key_hints, status),
+        frame.render_widget(tabs, area);
+        let tabs_width = u16::try_from(tabs_width).unwrap_or(u16::MAX);
+        if let Some(x) = theme.banner_x(tabs_width, area.width) {
+            let banner = Span::styled(BANNER, theme.style(Part::Banner));
+            let width = area.width - x;
+            frame.render_widget(banner, Rect { x, width, ..area });
         }
-        self.draw_open_dialog(frame);
+    }
+
+    /// Draws the message in the status line, or the key hints when there is none.
+    fn draw_status(&self, frame: &mut Frame, area: Rect) {
+        let Some((message, error)) = &self.message else {
+            frame.render_widget(self.texts.key_hints, area);
+            return;
+        };
+        let message = cut(message, usize::from(area.width - 1));
+        let style = if *error {
+            self.theme.style(Part::Error)
+        } else {
+            Style::new()
+        };
+        let line = Line::from(vec![" ".into(), Span::styled(message, style)]);
+        frame.render_widget(line, area);
     }
 
     fn draw_content(&mut self, frame: &mut Frame, area: Rect) {
@@ -385,12 +419,12 @@ impl App {
             return;
         }
         let (title, text) = tabs(self.texts)[self.tab];
-        let panel = panel(title, self.theme.accent());
+        let panel = panel(title, self.theme);
         frame.render_widget(Paragraph::new(text).block(panel), area);
     }
 
     fn draw_open_dialog(&mut self, frame: &mut Frame) {
-        let (texts, accent) = (self.texts, self.theme.accent());
+        let (texts, theme) = (self.texts, self.theme);
         let text_width = usize::from(DIALOG_SIZE.width - PANEL_MARGIN);
         let (size, title, text) = match &mut self.dialog {
             None => return,
@@ -406,7 +440,7 @@ impl App {
                 (DIALOG_SIZE, title, text)
             }
             Some(Dialog::ChooseList { selection, .. }) => {
-                lists::draw_choice(frame, &self.library.lists, selection, texts, accent);
+                lists::draw_choice(frame, &self.library.lists, selection, texts, theme);
                 return;
             }
             Some(_) => {
@@ -415,7 +449,7 @@ impl App {
                 (DIALOG_SIZE, title, text)
             }
         };
-        draw_dialog(frame, size, title, &text, accent);
+        draw_dialog(frame, size, title, &text, theme);
     }
 
     /// The title and the question of the open confirmation dialog, at most `max_width` cells wide.
@@ -482,6 +516,14 @@ mod tests {
                 row.trim_end().to_owned()
             })
             .collect()
+    }
+
+    /// The default settings with the `dark` theme, whose borders the expectations show.
+    fn dark() -> Config {
+        Config {
+            theme: Theme::Dark,
+            ..Config::default()
+        }
     }
 
     fn press(app: &mut App, code: KeyCode) -> ControlFlow<Vec<Action>, Vec<Action>> {
@@ -553,7 +595,7 @@ mod tests {
     /// The terminal may be resized between reading its size and the first event.
     #[test]
     fn fr_10_keys_follow_the_size_that_was_last_drawn() {
-        let mut app = App::new(Size::new(79, 24), Config::default(), Library::default());
+        let mut app = App::new(Size::new(79, 24), dark(), Library::default());
         rows(&mut app, 80, 24);
         assert!(press(&mut app, KeyCode::Char('2')).is_continue());
         assert!(rows(&mut app, 80, 24)[1].starts_with("╭ My Lists ─"));
@@ -565,7 +607,7 @@ mod tests {
 
     #[test]
     fn fr_5_help_is_centered_on_a_larger_terminal() {
-        let mut app = App::new(Size::new(100, 31), Config::default(), Library::default());
+        let mut app = App::new(Size::new(100, 31), dark(), Library::default());
         assert!(press(&mut app, KeyCode::Char('?')).is_continue());
 
         let rows = rows(&mut app, 100, 31);

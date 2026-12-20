@@ -189,7 +189,7 @@ impl App {
                 (self.texts.podcasts.to_owned(), rows.collect())
             }
         };
-        let list = list(&title, rows, self.theme.accent());
+        let list = list(&title, rows, self.theme);
         let state = self.episodes.as_mut().unwrap_or(&mut self.podcasts);
         frame.render_stateful_widget(list, area, state);
     }

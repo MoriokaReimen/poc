@@ -4,7 +4,10 @@ use chrono::{DateTime, Utc};
 use ratatui::crossterm::event::KeyCode;
 
 use super::App;
+use ratatui::text::{Line, Span};
+
 use crate::text::Texts;
+use crate::theme::Part;
 use crate::widgets::{clean, spread};
 use crate::{Action, Event, ItemKey, PlayError, PlaybackCommand};
 
@@ -333,6 +336,23 @@ impl App {
         }
         actions.extend(self.play_next(&item));
         actions
+    }
+
+    /// [`App::player_text`] with the played part of the bar in the color of the theme.
+    pub(super) fn player_line(&self, width: usize) -> Line<'static> {
+        let text = self.player_text(width);
+        let Some(loaded) = &self.player.loaded else {
+            return text.into();
+        };
+        let bar = bar(loaded.position, loaded.length);
+        // The bar starts the right-hand text, so it is the last one in the row.
+        let Some(start) = text.rfind(&bar) else {
+            return text.into();
+        };
+        let (left, right) = text.split_at(start);
+        let (played, rest) = right.split_at(bar.trim_end_matches('─').len());
+        let played = Span::styled(played.to_owned(), self.theme.style(Part::Played));
+        Line::from(vec![left.to_owned().into(), played, rest.to_owned().into()])
     }
 
     /// The text of the player panel, `width` cells wide.

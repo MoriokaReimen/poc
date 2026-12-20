@@ -135,12 +135,15 @@ where
     })
 }
 
-/// The color theme, which sets only the accent color.
+/// The color theme. `dark` and `light` set only the accent color; `scifi` sets every color and
+/// the border characters (see `src/theme.rs`).
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
-    /// `"dark"`: the accent color is cyan.
+    /// `"scifi"`: neon colors on a dark background, with double-line borders. The default.
     #[default]
+    Scifi,
+    /// `"dark"`: the accent color is cyan.
     Dark,
     /// `"light"`: the accent color is blue.
     Light,
@@ -150,6 +153,7 @@ impl Theme {
     /// The color of panel and dialog titles.
     pub(crate) fn accent(self) -> Color {
         match self {
+            Self::Scifi => crate::theme::CYAN,
             Self::Dark => Color::Cyan,
             Self::Light => Color::Blue,
         }
@@ -252,7 +256,8 @@ mod tests {
         for text in ["", "  \n\t\n", "# theme = \"light\"", "\r\n"] {
             assert_eq!(Config::parse(text), Ok(Config::default()), "{text:?}");
         }
-        assert_eq!(Config::default().theme, Theme::Dark);
+        // scifi-theme overrides the default of config-file FR-3.
+        assert_eq!(Config::default().theme, Theme::Scifi);
     }
 
     #[test]
@@ -264,8 +269,28 @@ mod tests {
     }
 
     #[test]
+    fn scifi_theme_settings_scifi_is_read_with_any_line_ending() {
+        assert_eq!(theme("theme = \"scifi\""), Theme::Scifi);
+        assert_eq!(theme("theme = \"scifi\"\n"), Theme::Scifi);
+        assert_eq!(theme("# colors\r\ntheme = \"scifi\"\r\n"), Theme::Scifi);
+        assert_eq!(theme("theme = \"light\"\r\n"), Theme::Light);
+    }
+
+    #[test]
+    fn scifi_theme_settings_other_spellings_are_mistakes() {
+        for value in ["", " ", "Scifi", "SCIFI", "sci-fi", "sci_fi"] {
+            assert_mistake(
+                &format!("theme = \"{value}\""),
+                1,
+                &format!("unknown variant `{value}`, expected one of `scifi`, `dark`, `light`"),
+            );
+        }
+    }
+
+    #[test]
     fn fr_4_unknown_theme_is_reported_with_its_line() {
-        let reason = "unknown variant `blue`, expected `dark` or `light`";
+        // scifi-theme AC-11 overrides the message of config-file AC-5.
+        let reason = "unknown variant `blue`, expected one of `scifi`, `dark`, `light`";
         assert_mistake("theme = \"blue\"", 1, reason);
         assert_mistake("\n\ntheme = \"blue\"\n", 3, reason);
         assert_mistake("# colors\r\ntheme = \"blue\"\r\n", 2, reason);
@@ -276,7 +301,7 @@ mod tests {
         assert_mistake(
             "theme = \"Light\"",
             1,
-            "unknown variant `Light`, expected `dark` or `light`",
+            "unknown variant `Light`, expected one of `scifi`, `dark`, `light`",
         );
     }
 

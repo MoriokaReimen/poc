@@ -8,31 +8,35 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect, Size};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, List, ListState, Padding, Paragraph};
+use ratatui::widgets::{Block, Clear, List, ListState, Padding, Paragraph};
 use unicode_normalization::UnicodeNormalization;
+
+use crate::Theme;
+use crate::theme::{Part, icon};
 
 /// The size of input and confirmation dialogs.
 pub(crate) const DIALOG_SIZE: Size = Size::new(60, 4);
 /// The cells of a panel or dialog that its text cannot use: the borders and the space inside them.
 pub(crate) const PANEL_MARGIN: u16 = 4;
 
-/// Returns the border of panels and dialogs, with `title` in the color `accent`.
-pub(crate) fn panel(title: &str, accent: Color) -> Block<'static> {
+/// Returns the border of panels and dialogs of `theme`, with `title`.
+pub(crate) fn panel(title: &str, theme: Theme) -> Block<'static> {
     let title = format!(" {title} ");
     // `Block` reserves `Line::width` cells for the title and cuts off the rest. These spaces make up
     // for the difference to the drawn width, and are cut off themselves.
     let missing = width(&title).saturating_sub(Line::raw(&title).width());
     let title = title + &" ".repeat(missing);
     Block::bordered()
-        .border_type(BorderType::Rounded)
-        .title(Line::styled(title, accent))
+        .border_type(theme.border_type())
+        .border_style(theme.style(Part::Border))
+        .title(Line::styled(title, theme.style(Part::Title)))
         .padding(Padding::horizontal(1))
 }
 
 /// Returns a list of `rows` in a panel, with the selected row in reversed video.
-pub(crate) fn list(title: &str, rows: Vec<String>, accent: Color) -> List<'static> {
+pub(crate) fn list(title: &str, rows: Vec<String>, theme: Theme) -> List<'static> {
     List::new(rows)
-        .block(panel(title, accent))
+        .block(panel(title, theme))
         .highlight_style(Style::new().reversed())
 }
 
@@ -44,7 +48,7 @@ pub(crate) fn draw_dialog(
     size: Size,
     title: &str,
     text: &str,
-    accent: Color,
+    theme: Theme,
 ) -> Rect {
     let screen = frame.area();
     // Rounded down when the free rows are odd; `Rect::centered` rounds up.
@@ -53,10 +57,25 @@ pub(crate) fn draw_dialog(
     let area = Rect::from((Position::new(x, y), size)).intersection(screen);
     blank_covered_characters(frame, area);
     frame.render_widget(Clear, area);
-    let panel = panel(title, accent);
+    let panel = panel(title, theme);
     let inside = panel.inner(area);
     frame.render_widget(Paragraph::new(text).block(panel), area);
     inside
+}
+
+/// Gives every cell without a background or text color those of `theme`, once all is drawn.
+///
+/// Afterwards, because widgets such as `Clear` and full-width characters reset cells.
+pub(crate) fn paint(frame: &mut Frame, theme: Theme) {
+    let screen = theme.style(Part::Screen);
+    for cell in &mut frame.buffer_mut().content {
+        if let Some(fg) = screen.fg.filter(|_| cell.fg == Color::Reset) {
+            cell.fg = fg;
+        }
+        if let Some(bg) = screen.bg.filter(|_| cell.bg == Color::Reset) {
+            cell.bg = bg;
+        }
+    }
 }
 
 /// Blanks the full-width characters that reach into `area` from the left.
@@ -155,10 +174,19 @@ fn count_fitting<'a>(symbols: impl Iterator<Item = &'a &'a str>, mut free: usize
 
 /// Returns a list row that is exactly `row_width` cells wide.
 ///
-/// It holds `•` if `marked` or a space, a space, `title`, and `right` at its end. `title` is cut
+/// It holds `●` if `marked` or a space, a space, `title`, and `right` at its end. `title` is cut
 /// so that at least two spaces are before `right`; an empty `right` takes no space.
 pub(crate) fn list_row(marked: bool, title: &str, right: &str, row_width: usize) -> String {
-    let marker = if marked { '•' } else { ' ' };
+    let marker = if marked { icon::NEW } else { ' ' };
+    marker_row(marker, title, right, row_width)
+}
+
+/// Returns the row of a track, like [`list_row`] but with the marker `♪` (scifi-theme FR-9).
+pub(crate) fn track_row(title: &str, right: &str, row_width: usize) -> String {
+    marker_row(icon::TRACK, title, right, row_width)
+}
+
+fn marker_row(marker: char, title: &str, right: &str, row_width: usize) -> String {
     spread(&format!("{marker} {title}"), right, row_width)
 }
 
@@ -276,7 +304,7 @@ mod tests {
     #[test]
     fn c_24_row_has_a_marker_a_title_and_a_right_hand_text() {
         assert_eq!(list_row(false, "Alpha", "3", 12), "  Alpha    3");
-        assert_eq!(list_row(true, "Alpha", "3", 12), "• Alpha    3");
+        assert_eq!(list_row(true, "Alpha", "3", 12), "● Alpha    3");
         assert_eq!(list_row(false, "Alpha", "", 12), "  Alpha     ");
         assert_eq!(list_row(false, "日本", "3", 12), "  日本     3");
     }
@@ -289,5 +317,37 @@ mod tests {
         assert_eq!(list_row(false, "12345678901", "", 12), "  123456789…");
         // `日本語…` would be one cell too wide here.
         assert_eq!(list_row(false, "日本語日本", "3", 11), "  日本…   3");
+    }
+
+    #[test]
+    fn scifi_theme_fr_8_new_marker_is_a_full_circle() {
+        assert_eq!(list_row(true, "", "", 4), "●   ");
+        assert_eq!(list_row(true, "Alpha", "", 8), "● Alpha ");
+        assert_eq!(list_row(true, "日本", "3", 12), "● 日本     3");
+    }
+
+    #[test]
+    fn scifi_theme_fr_9_track_has_a_note_as_marker() {
+        assert_eq!(track_row("T1", "✓ downloaded", 18), "♪ T1  ✓ downloaded");
+        assert_eq!(track_row("T1", "", 8), "♪ T1    ");
+        assert_eq!(track_row("", "", 4), "♪   ");
+        assert_eq!(track_row("  ", "", 4), "♪   ");
+        assert_eq!(track_row("12345678", "3", 12), "♪ 123456…  3");
+        assert_eq!(track_row("日本語日本", "3", 11), "♪ 日本…   3");
+    }
+
+    /// The icons and the banner take one cell each in this app, as in ratatui.
+    #[test]
+    fn scifi_theme_icons_are_one_cell_wide() {
+        for icon in [
+            "●", "♪", "○", "↓", "✗", "✓", "◢", "◣", "═", "║", "╔", "╗", "╚", "╝",
+        ] {
+            assert_eq!(width(icon), 1, "{icon}");
+        }
+        assert_eq!(width("◢ POC ◣"), 7);
+        assert_eq!(
+            list_row(false, "Alpha", "✓ downloaded", 21),
+            "  Alpha  ✓ downloaded"
+        );
     }
 }

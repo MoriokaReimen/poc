@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use common::{
     BACKSPACE, CTRL_C, ENTER, ESC, TempDir, Tui, assert_dialog, assert_no_dialog, cells, episode,
-    file_names, key, list_row, panel_row, panel_top, podcast,
+    file_names, key, marked_row, panel_row, panel_top, podcast, track_row,
 };
 use poc::{
     Action, App, BackgroundWorker, Config, DownloadError, DownloadedFile, Event, ItemKey,
@@ -205,10 +205,23 @@ fn assert_cut_status(tui: &Tui, message: &str) {
     assert_status(tui, &format!("{}…", &message[..78]));
 }
 
-/// Checks the rows from row 3 on, and that the row after them is empty.
+/// Checks the track rows from row 3 on, and that the row after them is empty.
 #[track_caller]
 fn assert_rows(tui: &Tui, rows: &[(&str, &str)]) {
-    let mut expected: Vec<String> = rows.iter().map(|(t, right)| list_row(t, right)).collect();
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|&(title, right)| ('♪', title, right))
+        .collect();
+    assert_marked_rows(tui, &rows);
+}
+
+/// Checks the rows, each with its marker, from row 3 on, and that the row after them is empty.
+#[track_caller]
+fn assert_marked_rows(tui: &Tui, rows: &[(char, &str, &str)]) {
+    let expected = rows
+        .iter()
+        .map(|&(marker, title, right)| marked_row(marker, title, right));
+    let mut expected: Vec<String> = expected.collect();
     expected.push(panel_row("", 80));
     assert_eq!(tui.rows()[2..3 + rows.len()], expected);
 }
@@ -239,7 +252,7 @@ fn ac_1_track_is_added_and_downloaded() {
     assert_status(&tui, "Added tracks: 1");
     assert_eq!(tui.row(2), panel_top("YouTube Music", 80));
     // Its download runs, and nothing has arrived yet.
-    assert_rows(&tui, &[("Song 曲", "0 MB")]);
+    assert_rows(&tui, &[("Song 曲", "↓ 0 MB")]);
     started(&actions, "abc_-123456");
     assert_eq!(*saved(&actions), with_tracks(vec![song]));
 }
@@ -254,7 +267,10 @@ fn ac_2_only_new_tracks_of_a_playlist_are_added() {
     let actions = tui.send(loaded(PLAYLIST, Ok(new.into())));
 
     assert_status(&tui, "Added tracks: 2");
-    assert_rows(&tui, &[("T1", "downloaded"), ("Z", "0 MB"), ("B", "0 MB")]);
+    assert_rows(
+        &tui,
+        &[("T1", "✓ downloaded"), ("Z", "↓ 0 MB"), ("B", "↓ 0 MB")],
+    );
     let tracks: Vec<&str> = downloads(&actions).iter().map(|(_, t)| *t).collect();
     assert_eq!(tracks, ["z", "b"]);
     let expected = vec![downloaded_track(1), track("z", "Z"), track("b", "B")];
@@ -268,7 +284,7 @@ fn fr_5_nothing_new_adds_no_tracks() {
         let actions = tui.send(loaded(PLAYLIST, Ok(tracks)));
         assert_status(&tui, "Added tracks: 0");
         assert_eq!(downloads(&actions), []);
-        assert_rows(&tui, &[("T1", "downloaded")]);
+        assert_rows(&tui, &[("T1", "✓ downloaded")]);
     }
 }
 
@@ -362,18 +378,18 @@ fn ac_6_tracks_wait_in_the_queue_of_the_episodes() {
 
     let actions = tui.send(loaded(WATCH, Ok(vec![track("t1", "T1")])));
     assert_eq!(downloads(&actions), []);
-    assert_rows(&tui, &[("T1", "queued")]);
+    assert_rows(&tui, &[("T1", "○ queued")]);
 
     let t1 = started(&tui.send(finished(e1, "e1.mp3")), "t1");
     assert_ne!(t1, e1);
     assert_eq!(tui.send(progress(t1, 500, 1000)), []);
-    assert_rows(&tui, &[("T1", "50%")]);
+    assert_rows(&tui, &[("T1", "↓ 50%")]);
     tui.send(key('4'));
-    assert_rows(&tui, &[("T1", "50%"), ("E1", "1 MB")]);
+    assert_marked_rows(&tui, &[('♪', "T1", "↓ 50%"), (' ', "E1", "✓ 1 MB")]);
     tui.send(key('3'));
 
     let actions = tui.send(finished(t1, "t1.m4a"));
-    assert_rows(&tui, &[("T1", "downloaded")]);
+    assert_rows(&tui, &[("T1", "✓ downloaded")]);
     assert_status(&tui, "Downloaded: T1");
     let expected = ItemState {
         file: Some("t1.m4a".to_owned()),
@@ -387,14 +403,14 @@ fn ac_6_tracks_wait_in_the_queue_of_the_episodes() {
 #[test]
 fn fr_7_d_downloads_a_failed_or_deleted_track_again() {
     let mut tui = open(with_tracks(vec![track("t1", "T1"), downloaded_track(2)]));
-    assert_rows(&tui, &[("T1", ""), ("T2", "downloaded")]);
+    assert_rows(&tui, &[("T1", ""), ("T2", "✓ downloaded")]);
     let first = started(&tui.send(key('d')), "t1");
     let error = DownloadError::YtDlp(other("Video unavailable"));
     let actions = tui.send(ended(first, Err(error)));
     let message = "Cannot download T1: Video unavailable";
     assert_status(&tui, message);
     assert_eq!(actions, [log(message)]);
-    assert_rows(&tui, &[("T1", "failed"), ("T2", "downloaded")]);
+    assert_rows(&tui, &[("T1", "✗ failed"), ("T2", "✓ downloaded")]);
     assert_ne!(started(&tui.send(key('d')), "t1"), first);
 
     // The downloaded file is the second row of the Downloads tab.
@@ -406,7 +422,7 @@ fn fr_7_d_downloads_a_failed_or_deleted_track_again() {
     });
     assert_status(&tui, "Deleted: T2");
     tui.send(key('3'));
-    assert_rows(&tui, &[("T1", "0 MB"), ("T2", "")]);
+    assert_rows(&tui, &[("T1", "↓ 0 MB"), ("T2", "")]);
     started(&tui.type_text("jd"), "t2");
 }
 
@@ -429,7 +445,7 @@ fn ac_7_enter_plays_a_track() {
         assert_eq!(state.position, 0);
         assert_eq!(state.played_at, Some(TIME.parse().unwrap()));
         tui.send(key('3'));
-        assert_rows(&tui, &[("T1", "downloaded"), ("T2", "played")]);
+        assert_rows(&tui, &[("T1", "✓ downloaded"), ("T2", "✓ played")]);
     }
 }
 
@@ -462,7 +478,10 @@ fn ac_7_track_plays_after_an_episode_in_a_list() {
 
     tui.send(key('2'));
     tui.send(ENTER);
-    assert_rows(&tui, &[("E1", "downloaded"), ("T1", "downloaded")]);
+    assert_marked_rows(
+        &tui,
+        &[(' ', "E1", "✓ downloaded"), ('♪', "T1", "✓ downloaded")],
+    );
     let actions = tui.send(ENTER);
     let (e1, file) = played(&actions);
     assert_eq!(file, "e1.mp3");
@@ -545,7 +564,7 @@ fn ac_8_track_in_a_list_keeps_its_file() {
     assert_no_tracks(&tui);
     tui.send(key('2'));
     tui.send(ENTER);
-    assert_rows(&tui, &[("T1", "downloaded")]);
+    assert_rows(&tui, &[("T1", "✓ downloaded")]);
     assert_eq!(played(&tui.send(ENTER)).1, "t1.m4a");
 
     // `my-list` FR-18: it goes with its last list, and stops first.
@@ -575,7 +594,7 @@ fn fr_15_kept_track_is_connected_when_it_is_added_again() {
     assert_status(&tui, "Added tracks: 1");
     assert_eq!(downloads(&actions), []);
     assert_eq!(*saved(&actions), before);
-    assert_rows(&tui, &[("T1", "downloaded")]);
+    assert_rows(&tui, &[("T1", "✓ downloaded")]);
 }
 
 #[test]
@@ -589,7 +608,7 @@ fn fr_15_removing_cancels_the_download_and_the_next_one_starts() {
 
     assert!(actions.contains(&Action::CancelDownload(t1)), "{actions:?}");
     started(&actions, "t2");
-    assert_rows(&tui, &[("T2", "0 MB")]);
+    assert_rows(&tui, &[("T2", "↓ 0 MB")]);
     assert_eq!(tui.selected_rows(), [3]);
     // It finished just before the cancel.
     assert_eq!(deletions(&tui.send(finished(t1, "late.m4a"))), ["late.m4a"]);
@@ -602,7 +621,7 @@ fn fr_15_n_and_esc_keep_the_track() {
         tui.send(key('x'));
         assert_eq!(tui.send(cancel), []);
         assert_no_dialog(&tui);
-        assert_rows(&tui, &[("T1", "downloaded")]);
+        assert_rows(&tui, &[("T1", "✓ downloaded")]);
     }
 }
 
@@ -615,7 +634,7 @@ fn fr_13_selection_moves_in_the_list_of_tracks() {
     }
     // The last track takes the place of a removed one.
     tui.type_text("jxy");
-    assert_rows(&tui, &[("T1", "downloaded"), ("T2", "downloaded")]);
+    assert_rows(&tui, &[("T1", "✓ downloaded"), ("T2", "✓ downloaded")]);
     assert_eq!(tui.selected_rows(), [4]);
 }
 
@@ -635,7 +654,7 @@ fn fr_13_long_title_from_outside_is_cleaned_and_cut() {
     let title = "b\u{1b}".repeat(50);
     let mut tui = open(with_tracks(vec![track("t1", &title)]));
     let cut = |width: usize| format!("{}…", &"b ".repeat(50)[..width - 1]);
-    assert_eq!(tui.row(3), list_row(&cut(74), ""));
+    assert_eq!(tui.row(3), track_row(&cut(74), ""));
     tui.send(key('x'));
     let question = format!("Remove \"{}\"?", cut(56 - 10));
     assert_dialog(&tui, "Remove track", &question, CONFIRM_KEYS);
@@ -1227,7 +1246,7 @@ fn fr_8_start_forgets_the_missing_file_of_a_track() {
     let library = with_tracks(vec![downloaded_track(1), downloaded_track(2)]);
     dir.write_library(library.to_json());
     let tui = open(restart(&dir));
-    assert_rows(&tui, &[("T1", "downloaded"), ("T2", "")]);
+    assert_rows(&tui, &[("T1", "✓ downloaded"), ("T2", "")]);
 }
 
 /// A fake that says nothing never lets a test wait for the real limits.
@@ -1366,7 +1385,7 @@ fi"#;
 
     assert_status(&tui, "Downloaded: Song 曲");
     let mut tui = open(restart(&dir));
-    assert_rows(&tui, &[("Song 曲", "downloaded")]);
+    assert_rows(&tui, &[("Song 曲", "✓ downloaded")]);
     let actions = tui.send(ENTER);
     assert_eq!(file_names(&media(&dir)), [played(&actions).1]);
 }

@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 
 use super::{App, Dialog, Input};
 use crate::text::Texts;
-use crate::widgets::{PANEL_MARGIN, clean, list, list_row, move_selection, select_up_to};
+use crate::widgets::{PANEL_MARGIN, clean, list, move_selection, select_up_to, track_row};
 use crate::{Action, Track, TrackSource, YtDlpError};
 
 const INSTALLATION_URL: &str = "https://github.com/yt-dlp/yt-dlp/wiki/Installation";
@@ -94,13 +94,9 @@ impl App {
         let text_width = usize::from(area.width - PANEL_MARGIN);
         let rows = self.library.tracks.iter().map(|track| {
             let state = self.state_text(&track.item()).unwrap_or_default();
-            list_row(track.state.new, &clean(&track.title), &state, text_width)
+            track_row(&clean(&track.title), &state, text_width)
         });
-        let list = list(
-            self.texts.youtube_music,
-            rows.collect(),
-            self.theme.accent(),
-        );
+        let list = list(self.texts.youtube_music, rows.collect(), self.theme);
         frame.render_stateful_widget(list, area, &mut self.tracks);
     }
 }

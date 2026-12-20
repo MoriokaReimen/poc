@@ -10,7 +10,8 @@ use super::{App, Dialog};
 use crate::library::Item;
 use crate::queue::{Download, DownloadState, progress_text, size_text};
 use crate::text::Texts;
-use crate::widgets::{PANEL_MARGIN, clean, list, list_row, move_selection};
+use crate::theme::icon;
+use crate::widgets::{PANEL_MARGIN, clean, list, list_row, move_selection, track_row};
 use crate::{Action, DownloadError, DownloadedFile, Event, ItemKey, Podcast, Track};
 
 impl App {
@@ -229,22 +230,24 @@ impl App {
     /// The state of `item` as an episode row shows it, or `None` when there is nothing to show.
     pub(super) fn state_text(&self, item: &Item) -> Option<String> {
         let texts = self.texts;
-        match self.queue.state(&item.key) {
-            Some(DownloadState::Queued) => Some(texts.queued.to_owned()),
+        let (icon, text) = match self.queue.state(&item.key) {
+            Some(DownloadState::Queued) => (icon::QUEUED, texts.queued.to_owned()),
             Some(DownloadState::Running { received, total }) => {
-                Some(progress_text(received, total))
+                (icon::DOWNLOADING, progress_text(received, total))
             }
-            Some(DownloadState::Failed) => Some(texts.failed.to_owned()),
-            None => item.state.file.as_ref().map(|_| {
+            Some(DownloadState::Failed) => (icon::FAILED, texts.failed.to_owned()),
+            None => {
+                item.state.file.as_ref()?;
                 let played = item.state.played_at.is_some();
                 let text = if played {
                     texts.played
                 } else {
                     texts.downloaded
                 };
-                text.to_owned()
-            }),
-        }
+                (icon::DONE, text.to_owned())
+            }
+        };
+        Some(format!("{icon} {text}"))
     }
 
     /// Draws the Downloads tab. There must be a download.
@@ -252,14 +255,25 @@ impl App {
         let text_width = usize::from(area.width - PANEL_MARGIN);
         let rows = self.listed_downloads().into_iter().map(|item| {
             let right = match item.state.file {
-                Some(_) => Some(size_text(item.state.size.unwrap_or(0))),
+                Some(_) => {
+                    let size = size_text(item.state.size.unwrap_or(0));
+                    Some(format!("{} {size}", icon::DONE))
+                }
                 None => self.state_text(&item),
             };
-            let right = right.unwrap_or_default();
-            list_row(item.state.new, &clean(item.title), &right, text_width)
+            item_row(&item, &right.unwrap_or_default(), text_width)
         });
-        let list = list(self.texts.downloads, rows.collect(), self.theme.accent());
+        let list = list(self.texts.downloads, rows.collect(), self.theme);
         frame.render_stateful_widget(list, area, &mut self.downloads);
+    }
+}
+
+/// Returns the row of `item`: a track has the marker `♪`, an episode the marker of [`list_row`].
+pub(super) fn item_row(item: &Item, right: &str, row_width: usize) -> String {
+    let title = clean(item.title);
+    match item.key {
+        ItemKey::Track { .. } => track_row(&title, right, row_width),
+        ItemKey::Episode { .. } => list_row(item.state.new, &title, right, row_width),
     }
 }
 

@@ -496,7 +496,7 @@ fn ac_7_list_shows_its_items() {
     let mut poc = Poc::new(list_m());
     poc.keys("2\n");
     assert_eq!(poc.tui.row(2), panel_top("Morning", 80));
-    poc.assert_rows(&[("E1", "downloaded"), ("E2", "downloaded"), ("E3", "")]);
+    poc.assert_rows(&[("E1", "✓ downloaded"), ("E2", "✓ downloaded"), ("E3", "")]);
     assert_eq!(poc.tui.selected_rows(), [3]);
     poc.keys("\x1b");
     assert_eq!(poc.tui.row(2), panel_top("My Lists", 80));
@@ -519,7 +519,7 @@ fn ac_7_empty_list_says_so() {
 fn fr_9_esc_goes_back_to_the_same_list() {
     let mut poc = Poc::new(with_lists(&[list("A", &[]), list("B", &["E1"])]));
     poc.keys("2j\n");
-    poc.assert_rows(&[("E1", "downloaded")]);
+    poc.assert_rows(&[("E1", "✓ downloaded")]);
     poc.keys("\x1b");
     assert_eq!(poc.tui.selected_rows(), [4]);
 }
@@ -528,11 +528,11 @@ fn fr_9_esc_goes_back_to_the_same_list() {
 fn ac_8_item_is_moved_with_its_selection() {
     let mut poc = Poc::new(list_m());
     poc.keys("2\nJ");
-    poc.assert_rows(&[("E2", "downloaded"), ("E1", "downloaded"), ("E3", "")]);
+    poc.assert_rows(&[("E2", "✓ downloaded"), ("E1", "✓ downloaded"), ("E3", "")]);
     assert_eq!(poc.tui.selected_rows(), [4]);
     assert_eq!(poc.saved, morning(&["E2", "E1", "E3"]));
     poc.keys("KK");
-    poc.assert_rows(&[("E1", "downloaded"), ("E2", "downloaded"), ("E3", "")]);
+    poc.assert_rows(&[("E1", "✓ downloaded"), ("E2", "✓ downloaded"), ("E3", "")]);
     assert_eq!(poc.tui.selected_rows(), [3]);
     assert_eq!(poc.saved, list_m());
 }
@@ -557,7 +557,7 @@ fn ac_9_item_is_removed_from_this_list_only() {
     poc.keys("n");
     assert_eq!(poc.take(), []);
     poc.keys("xy");
-    poc.assert_rows(&[("E2", "downloaded"), ("E3", "")]);
+    poc.assert_rows(&[("E2", "✓ downloaded"), ("E3", "")]);
     assert_eq!(poc.tui.selected_rows(), [3]);
     assert_eq!(poc.take(), [Action::SaveLibrary(m(&["E2", "E3"]))]);
 }
@@ -574,7 +574,7 @@ fn ac_9_file_stays_after_the_last_list() {
 fn c_5_selection_stays_in_the_list_after_the_last_item_is_removed() {
     let mut poc = Poc::new(list_m());
     poc.keys("2\njjxy");
-    poc.assert_rows(&[("E1", "downloaded"), ("E2", "downloaded")]);
+    poc.assert_rows(&[("E1", "✓ downloaded"), ("E2", "✓ downloaded")]);
     assert_eq!(poc.tui.selected_rows(), [4]);
 }
 
@@ -585,10 +585,10 @@ fn fr_12_d_downloads_an_item() {
     assert_eq!(poc.take(), [], "it is downloaded");
     poc.keys("jjd");
     let id = poc.requested(3);
-    assert_eq!(poc.tui.row(5), list_row("E3", "0 MB"));
+    assert_eq!(poc.tui.row(5), list_row("E3", "↓ 0 MB"));
     poc.send(downloaded(id, "e3.mp3"));
     poc.assert_status("Downloaded: E3");
-    assert_eq!(poc.tui.row(5), list_row("E3", "downloaded"));
+    assert_eq!(poc.tui.row(5), list_row("E3", "✓ downloaded"));
     poc.assert_silent();
 }
 
@@ -596,7 +596,7 @@ fn fr_12_d_downloads_an_item() {
 fn ac_10_list_plays_to_its_end() {
     let (mut poc, e1) = playing(list_m(), 1);
     poc.send(ended(e1));
-    assert_eq!(poc.tui.row(3), list_row("E1", "played"));
+    assert_eq!(poc.tui.row(3), list_row("E1", "✓ played"));
     let e2 = poc.played(2);
     poc.send(ended(e2));
     assert_eq!(poc.tui.row(22), panel_row(NOTHING, 80));
@@ -619,7 +619,7 @@ fn fr_14_next_item_waits_for_its_turn_in_the_download_queue() {
 
     poc.send(ended(e2));
     poc.assert_silent();
-    assert_eq!(poc.tui.row(5), list_row("E3", "queued"));
+    assert_eq!(poc.tui.row(5), list_row("E3", "○ queued"));
     poc.send(downloaded(e4, "e4.mp3"));
     let e3 = poc.requested(3);
     poc.send(downloaded(e3, "e3.mp3"));
@@ -828,7 +828,7 @@ fn ac_12_listed_episode_survives_its_podcast_until_it_leaves_the_list() {
     assert_eq!(file_names(&media), ["e1.mp3"]);
     assert_eq!(poc.tui.row(3), panel_row("No podcasts yet", 80));
     poc.keys("2\n");
-    poc.assert_rows(&[("E1", "downloaded")]);
+    poc.assert_rows(&[("E1", "✓ downloaded")]);
     poc.keys("\n");
     poc.played(1);
 
@@ -854,15 +854,15 @@ fn fr_17_kept_episodes_can_be_downloaded_and_deleted() {
     assert_dialog(&poc.tui, "Remove podcast", question, CONFIRM_KEYS);
     poc.keys("y2\n");
     assert_eq!(deletions(&poc.take()), [""; 0]);
-    poc.assert_rows(&[("E1", "downloaded"), ("E2", "downloaded"), ("E3", "")]);
+    poc.assert_rows(&[("E1", "✓ downloaded"), ("E2", "✓ downloaded"), ("E3", "")]);
     poc.keys("jjd");
     let e3 = poc.requested(3);
     poc.send(downloaded(e3, "e3.mp3"));
     poc.assert_status("Downloaded: E3");
-    assert_eq!(poc.tui.row(5), list_row("E3", "downloaded"));
+    assert_eq!(poc.tui.row(5), list_row("E3", "✓ downloaded"));
 
     poc.keys("4");
-    poc.assert_rows(&[("E3", "1 MB"), ("E1", "2 MB"), ("E2", "2 MB")]);
+    poc.assert_rows(&[("E3", "✓ 1 MB"), ("E1", "✓ 2 MB"), ("E2", "✓ 2 MB")]);
     poc.keys("xy");
     assert_eq!(deletions(&poc.take()), ["e3.mp3"]);
     poc.send(Event::FileDeleted {
@@ -970,8 +970,8 @@ fn fr_20_subscribing_again_connects_the_kept_episodes() {
     assert_eq!(poc.saved, before);
     poc.keys("\n");
     poc.assert_rows(&[
-        ("E1", "downloaded  2026-12-05"),
-        ("E2", "played  2026-12-04"),
+        ("E1", "✓ downloaded  2026-12-05"),
+        ("E2", "✓ played  2026-12-04"),
         ("E3", "2026-12-03"),
     ]);
     // The podcast owns the files again.
@@ -996,7 +996,7 @@ fn fr_20_kept_episode_that_the_feed_no_longer_has_is_listed_too() {
     poc.keys("\n");
     poc.assert_rows(&[
         ("E1", "2026-12-05"),
-        ("E2", "downloaded  2026-12-04"),
+        ("E2", "✓ downloaded  2026-12-04"),
         ("E3", "2026-12-03"),
     ]);
 }
@@ -1035,7 +1035,7 @@ fn ac_14_item_stays_in_the_list_without_its_file() {
     poc.assert_status("Deleted: E1");
     poc.assert_silent();
     poc.keys("2");
-    poc.assert_rows(&[("E1", ""), ("E2", "downloaded"), ("E3", "")]);
+    poc.assert_rows(&[("E1", ""), ("E2", "✓ downloaded"), ("E3", "")]);
     assert_eq!(poc.saved.lists, list_m().lists);
 }
 

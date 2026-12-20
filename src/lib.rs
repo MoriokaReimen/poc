@@ -13,6 +13,7 @@ mod library;
 mod panics;
 mod queue;
 mod text;
+mod theme;
 mod widgets;
 mod worker;
 mod youtube;

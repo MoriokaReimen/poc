@@ -233,9 +233,9 @@ fn ac_1_progress_is_shown_in_percent_or_mb() {
     let id = started(&tui.send(key('d')), "E1");
 
     assert_eq!(tui.send(progress(id, 250, Some(1000))), []);
-    assert_eq!(tui.row(3), list_row("E1", "25%  2026-12-05"));
+    assert_eq!(tui.row(3), list_row("E1", "↓ 25%  2026-12-05"));
     assert_eq!(tui.send(progress(id, 2_500_000, None)), []);
-    assert_eq!(tui.row(3), list_row("E1", "2 MB  2026-12-05"));
+    assert_eq!(tui.row(3), list_row("E1", "↓ 2 MB  2026-12-05"));
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn fr_9_episode_without_a_date_shows_its_state_alone() {
     assert_eq!(tui.row(3), list_row("E1", ""));
     let id = started(&tui.send(key('d')), "E1");
     tui.send(progress(id, 250, Some(1000)));
-    assert_eq!(tui.row(3), list_row("E1", "25%"));
+    assert_eq!(tui.row(3), list_row("E1", "↓ 25%"));
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn ac_2_finished_download_is_saved_and_shown() {
 
     let actions = tui.send(finished(id, "1-2.mp3", 1000));
 
-    assert_eq!(tui.row(3), list_row("E1", "downloaded  2026-12-05"));
+    assert_eq!(tui.row(3), list_row("E1", "✓ downloaded  2026-12-05"));
     assert_eq!(tui.row(24), " Downloaded: E1");
     let mut expected = library();
     expected.podcasts[0].episodes[0].state = ItemState {
@@ -377,17 +377,17 @@ fn ac_3_three_downloads_run_and_the_others_wait() {
             tui.send(progress(*id, 1, Some(10)));
         }
         for (row, title, right) in [
-            (3, "E1", "10%  2026-12-05"),
-            (4, "E2", "10%  2026-12-04"),
-            (5, "E3", "10%  2026-12-03"),
-            (6, "E4", "queued  2026-12-02"),
-            (7, "E5", "queued  2026-12-01"),
+            (3, "E1", "↓ 10%  2026-12-05"),
+            (4, "E2", "↓ 10%  2026-12-04"),
+            (5, "E3", "↓ 10%  2026-12-03"),
+            (6, "E4", "○ queued  2026-12-02"),
+            (7, "E5", "○ queued  2026-12-01"),
         ] {
             assert_eq!(tui.row(row), list_row(title, right));
         }
 
         started(&tui.send(finished(running[1].0, "2.mp3", 10)), "E4");
-        assert_eq!(tui.row(7), list_row("E5", "queued  2026-12-01"));
+        assert_eq!(tui.row(7), list_row("E5", "○ queued  2026-12-01"));
         let error = DownloadError::Status(500);
         started(&tui.send(failed(running[0].0, error)), "E5");
     }
@@ -400,8 +400,8 @@ fn ac_3_one_download_runs_with_parallel_1() {
     tui.send(ENTER);
     let actions = tui.type_text("djdjd");
     started(&actions, "E1");
-    assert_eq!(tui.row(4), list_row("E2", "queued  2026-12-04"));
-    assert_eq!(tui.row(5), list_row("E3", "queued  2026-12-03"));
+    assert_eq!(tui.row(4), list_row("E2", "○ queued  2026-12-04"));
+    assert_eq!(tui.row(5), list_row("E3", "○ queued  2026-12-03"));
 }
 
 #[test]
@@ -414,14 +414,14 @@ fn ac_4_failed_download_is_reported_and_the_other_goes_on() {
 
     assert_eq!(actions, [log("Cannot download E1: HTTP 500")]);
     assert_eq!(tui.row(24), " Cannot download E1: HTTP 500");
-    assert_eq!(tui.row(3), list_row("E1", "failed  2026-12-05"));
+    assert_eq!(tui.row(3), list_row("E1", "✗ failed  2026-12-05"));
     tui.send(progress(second, 500, Some(1000)));
-    assert_eq!(tui.row(4), list_row("E2", "50%  2026-12-04"));
+    assert_eq!(tui.row(4), list_row("E2", "↓ 50%  2026-12-04"));
 
     let third = started(&tui.type_text("kd"), "E1");
     assert_ne!(third, first);
     tui.send(progress(third, 1, Some(1000)));
-    assert_eq!(tui.row(3), list_row("E1", "0%  2026-12-05"));
+    assert_eq!(tui.row(3), list_row("E1", "↓ 0%  2026-12-05"));
 }
 
 #[test]
@@ -514,10 +514,10 @@ fn with_every_state() -> (Tui, u64) {
 fn ac_6_downloads_tab_lists_every_state() {
     let (mut tui, _) = with_every_state();
     assert_eq!(tui.send(key('4')), []);
-    assert_eq!(tui.row(3), list_row("E3", "10%"));
-    assert_eq!(tui.row(4), list_row("E4", "queued"));
-    assert_eq!(tui.row(5), list_row("E2", "failed"));
-    assert_eq!(tui.row(6), list_row("E1", "2 MB"));
+    assert_eq!(tui.row(3), list_row("E3", "↓ 10%"));
+    assert_eq!(tui.row(4), list_row("E4", "○ queued"));
+    assert_eq!(tui.row(5), list_row("E2", "✗ failed"));
+    assert_eq!(tui.row(6), list_row("E1", "✓ 2 MB"));
     assert_eq!(tui.row(7), panel_row("", 80));
     assert_eq!(tui.selected_rows(), [3]);
 }
@@ -532,9 +532,9 @@ fn fr_10_newest_download_is_the_first_file() {
     let id = started(&tui.type_text("jjjd"), "E4");
     tui.send(finished(id, "4.mp3", 3_000_000));
     tui.send(key('4'));
-    assert_eq!(tui.row(3), list_row("E4", "3 MB"));
-    assert_eq!(tui.row(4), list_row("E3", "1 MB"));
-    assert_eq!(tui.row(5), list_row("E5", "1 MB"));
+    assert_eq!(tui.row(3), list_row("E4", "✓ 3 MB"));
+    assert_eq!(tui.row(4), list_row("E3", "✓ 1 MB"));
+    assert_eq!(tui.row(5), list_row("E5", "✓ 1 MB"));
     tui.type_text("jjj");
     assert_eq!(tui.selected_rows(), [5]);
 }
@@ -589,7 +589,7 @@ fn ac_7_late_result_does_not_touch_a_new_request_of_the_episode() {
     assert_eq!(actions, [delete("old.mp3", "old.mp3")]);
     assert_eq!(tui.send(deleted("old.mp3", "old.mp3", Ok(()))), []);
     assert_eq!(tui.rows(), before);
-    assert_eq!(tui.row(3), list_row("E1", "25%  2026-12-05"));
+    assert_eq!(tui.row(3), list_row("E1", "↓ 25%  2026-12-05"));
 
     let actions = tui.send(finished(new, "new.mp3", 4));
     let file = &saved(&actions)[0].podcasts[0].episodes[0].state.file;
@@ -605,8 +605,8 @@ fn fr_11_queued_and_failed_downloads_are_forgotten() {
         assert_eq!(tui.send(key('x')), []);
         assert_eq!(tui.row(24), format!(" Cancelled: {title}"));
     }
-    assert_eq!(tui.row(3), list_row("E3", "10%"));
-    assert_eq!(tui.row(4), list_row("E1", "2 MB"));
+    assert_eq!(tui.row(3), list_row("E3", "↓ 10%"));
+    assert_eq!(tui.row(4), list_row("E1", "✓ 2 MB"));
     tui.send(key('1'));
     assert_eq!(tui.row(4), list_row("E2", "2026-12-04"));
     assert_eq!(tui.row(6), list_row("E4", "2026-12-02"));
@@ -674,7 +674,7 @@ fn fr_11_selection_follows_its_download_to_another_row() {
 
     tui.send(finished(e1, "1.mp3", 5));
 
-    assert_eq!(tui.row(4), list_row("E1", "1 MB"));
+    assert_eq!(tui.row(4), list_row("E1", "✓ 1 MB"));
     assert_eq!(tui.selected_rows(), [4]);
 }
 
@@ -687,13 +687,13 @@ fn fr_11_selection_follows_a_download_that_is_requested_again() {
     tui.send(failed(first, DownloadError::Status(500)));
     tui.send(failed(second, DownloadError::Status(500)));
     tui.type_text("4j");
-    assert_eq!(tui.row(4), list_row("E2", "failed"));
+    assert_eq!(tui.row(4), list_row("E2", "✗ failed"));
     assert_eq!(tui.selected_rows(), [4]);
 
     started(&tui.send(key('d')), "E2");
 
-    assert_eq!(tui.row(3), list_row("E2", "0 MB"));
-    assert_eq!(tui.row(4), list_row("E1", "failed"));
+    assert_eq!(tui.row(3), list_row("E2", "↓ 0 MB"));
+    assert_eq!(tui.row(4), list_row("E1", "✗ failed"));
     assert_eq!(tui.selected_rows(), [3]);
 }
 
@@ -771,7 +771,7 @@ fn fr_12_n_and_esc_keep_the_file() {
         tui.send(key('x'));
         assert_eq!(tui.send(cancel), []);
         assert_no_dialog(&tui);
-        assert_eq!(tui.row(3), list_row("E1", "1 MB"));
+        assert_eq!(tui.row(3), list_row("E1", "✓ 1 MB"));
         assert_eq!(tui.row(24), HINTS);
     }
 }
@@ -803,7 +803,7 @@ fn fr_12_selection_stays_in_the_list_after_the_last_row_is_gone() {
     let actions = tui.type_text("4jxy");
     assert_eq!(actions, [delete("E2", "e2.mp3")]);
     tui.send(deleted("E2", "e2.mp3", Ok(())));
-    assert_eq!(tui.row(3), list_row("E1", "1 MB"));
+    assert_eq!(tui.row(3), list_row("E1", "✓ 1 MB"));
     assert_eq!(tui.row(4), panel_row("", 80));
     assert_eq!(tui.selected_rows(), [3]);
 }
@@ -819,7 +819,7 @@ fn fr_12_late_deletion_keeps_a_newer_file_of_the_episode() {
     let id = started(&tui.type_text("1d"), "E1");
     tui.send(finished(id, "new.mp3", 5));
     assert_eq!(tui.send(deleted("E1", "e1.mp3", Ok(()))), []);
-    assert_eq!(tui.row(3), list_row("E1", "downloaded  2026-12-05"));
+    assert_eq!(tui.row(3), list_row("E1", "✓ downloaded  2026-12-05"));
 }
 
 #[test]
@@ -950,7 +950,7 @@ fn fr_13_only_the_downloads_of_the_podcast_are_cancelled() {
     tui.send(key('j'));
     tui.send(ENTER);
     assert_eq!(tui.send(key('d')), []);
-    assert_eq!(tui.row(3), list_row("E1", "queued"));
+    assert_eq!(tui.row(3), list_row("E1", "○ queued"));
     tui.send(ESC);
 
     let actions = tui.type_text("kxy");
@@ -965,7 +965,7 @@ fn fr_13_only_the_downloads_of_the_podcast_are_cancelled() {
         }]
     );
     tui.send(key('4'));
-    assert_eq!(tui.row(3), list_row("E1", "0 MB"));
+    assert_eq!(tui.row(3), list_row("E1", "↓ 0 MB"));
     assert_eq!(tui.row(4), panel_row("", 80));
 }
 
@@ -986,9 +986,9 @@ fn ac_10_start_cleans_up_the_media_directory() {
     assert_eq!(file_names(&media(&dir)), ["e2.mp3", "other.mp3"]);
     let mut tui = open(library, 3);
     assert_eq!(tui.row(3), list_row("E1", "2026-12-05"));
-    assert_eq!(tui.row(4), list_row("E2", "downloaded  2026-12-04"));
+    assert_eq!(tui.row(4), list_row("E2", "✓ downloaded  2026-12-04"));
     tui.send(key('4'));
-    assert_eq!(tui.row(3), list_row("E2", "1 MB"));
+    assert_eq!(tui.row(3), list_row("E2", "✓ 1 MB"));
     assert_eq!(tui.row(4), panel_row("", 80));
 }
 
@@ -1070,7 +1070,7 @@ fn ac_13_second_d_does_nothing() {
     let id = started(&tui.type_text("dd"), "E1");
     tui.send(finished(id, "1.mp3", 5));
     assert_eq!(tui.send(key('d')), []);
-    assert_eq!(tui.row(3), list_row("E1", "downloaded  2026-12-05"));
+    assert_eq!(tui.row(3), list_row("E1", "✓ downloaded  2026-12-05"));
 }
 
 #[test]
@@ -1095,7 +1095,7 @@ fn fr_1_d_requests_a_failed_download_again_in_the_downloads_tab_too() {
     tui.send(failed(id, DownloadError::Incomplete));
     tui.send(key('4'));
     assert_ne!(started(&tui.send(key('d')), "E1"), id);
-    assert_eq!(tui.row(3), list_row("E1", "0 MB"));
+    assert_eq!(tui.row(3), list_row("E1", "↓ 0 MB"));
 }
 
 #[test]
@@ -1109,7 +1109,7 @@ fn ac_14_file_that_cannot_be_deleted_stays_listed() {
 
     assert_eq!(tui.row(24), " Cannot delete E1: denied");
     assert_eq!(actions, [log("Cannot delete E1: denied")]);
-    assert_eq!(tui.row(3), list_row("E1", "1 MB"));
+    assert_eq!(tui.row(3), list_row("E1", "✓ 1 MB"));
 }
 
 #[test]
@@ -1209,9 +1209,9 @@ fn c_13_japanese_texts() {
         "y: はい  n: いいえ",
         "ポッドキャストを削除",
         [
-            "待機中",
-            "失敗",
-            "保存済み",
+            "○ 待機中",
+            "✗ 失敗",
+            "✓ 保存済み",
             "ダウンロードしました: E1",
             "ダウンロードできません: E2: ",
             "ファイルが不完全です",
@@ -1232,9 +1232,9 @@ fn c_13_chinese_texts() {
         "y: 是  n: 否",
         "删除播客",
         [
-            "排队中",
-            "失败",
-            "已下载",
+            "○ 排队中",
+            "✗ 失败",
+            "✓ 已下载",
             "下载完成: E1",
             "无法下载 E2: ",
             "文件不完整",
