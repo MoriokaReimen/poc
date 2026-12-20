@@ -8,12 +8,15 @@ use std::fs;
 use std::io::{self, IsTerminal, stdout};
 use std::mem;
 use std::panic;
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use poc::{App, Config, Event, Screen, Signal, run, write_error};
+use poc::{
+    App, BackgroundWorker, Config, Event, Library, Screen, Signal, app_directory, load_library,
+    lock_data, prepare_log, run, write_error,
+};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::{cursor::Show, event, execute};
 use ratatui::layout::Size;
@@ -50,14 +53,34 @@ fn main() -> ExitCode {
             2,
         );
     }
-    match load_config() {
-        Ok(mut config) => {
-            let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].map(env::var_os);
-            config.language = config.language.resolve(locale);
-            start(config)
-        }
-        Err(message) => fail(message, 1),
+    start().unwrap_or_else(|message| fail(message, 1))
+}
+
+/// Does the startup checks and runs the app, and returns the exit code of the program.
+///
+/// Returns the error message of the first check that fails.
+fn start() -> Result<ExitCode, String> {
+    let mut config = load_config()?;
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].map(env::var_os);
+    config.language = config.language.resolve(locale);
+
+    let directory = |xdg, default| app_directory(env::var_os(xdg), env::var_os("HOME"), default);
+    let data_dir = directory("XDG_DATA_HOME", ".local/share").ok_or("HOME is not set")?;
+    // Held until the app has ended.
+    let _lock = lock_data(&data_dir)?;
+    let library = load_library(&data_dir)?;
+    if !io::stdin().is_terminal() || !stdout().is_terminal() {
+        return Err("not a terminal".to_owned());
     }
+
+    let state_dir = directory("XDG_STATE_HOME", ".local/state");
+    if let Some(state_dir) = &state_dir {
+        // C-27: a log that cannot be written is ignored.
+        let _ = prepare_log(state_dir);
+    }
+    let (sender, events) = channel();
+    let worker = BackgroundWorker::new(data_dir, state_dir, sender.clone());
+    Ok(run_in_terminal(config, library, worker, sender, &events))
 }
 
 /// Reads the configuration file, and returns the error message when that fails.
@@ -73,40 +96,61 @@ fn load_config() -> Result<Config, String> {
 }
 
 /// Runs the app in the terminal until it ends, and returns the exit code of the program.
-fn start(config: Config) -> ExitCode {
-    if !io::stdin().is_terminal() || !stdout().is_terminal() {
-        return fail("not a terminal", 1);
-    }
-    let (sender, events) = channel();
+///
+/// `events` receives what is sent to `sender`.
+fn run_in_terminal(
+    config: Config,
+    library: Library,
+    worker: BackgroundWorker,
+    sender: Sender<io::Result<Event>>,
+    events: &Receiver<io::Result<Event>>,
+) -> ExitCode {
     // Before raw mode, so that a signal during the startup does not skip the restore.
     if let Err(error) = send_signals(sender.clone()) {
         return fail(error, 1);
     }
     match start_terminal() {
         Ok((terminal, size)) => {
-            send_terminal_events(sender.clone());
-            let mut screen = RealScreen {
-                terminal,
-                events: sender,
-            };
-            let code = run(
-                App::new(size, config),
-                &mut screen,
-                || next_event(&events),
-                &mut io::stderr(),
-            );
-            // Dropping the terminal writes to stderr when the cursor could not be restored.
-            mem::forget(screen);
-            ExitCode::from(code)
+            let app = App::new(size, config, library);
+            run_app(app, terminal, worker, sender, events)
         }
         Err(error) => {
             // The setup may have failed halfway; its own error is the one to report.
             let _ = ratatui::try_restore();
-            match signal_soon(&events) {
+            match signal_soon(events) {
                 Some(signal) => ExitCode::from(signal.exit_code()),
                 None => fail(error, 1),
             }
         }
+    }
+}
+
+/// Runs `app` in the prepared `terminal`, see [`run_in_terminal`].
+fn run_app(
+    app: App,
+    terminal: DefaultTerminal,
+    mut worker: BackgroundWorker,
+    sender: Sender<io::Result<Event>>,
+    events: &Receiver<io::Result<Event>>,
+) -> ExitCode {
+    send_terminal_events(sender.clone());
+    let mut screen = RealScreen {
+        terminal,
+        events: sender,
+    };
+    let code = run(
+        app,
+        &mut screen,
+        &mut worker,
+        || next_event(events),
+        &mut io::stderr(),
+    );
+    // Dropping the terminal writes to stderr when the cursor could not be restored.
+    mem::forget(screen);
+    match worker.save_error() {
+        // C-22, C-23: an error was already written, and a signal writes nothing.
+        Some(reason) if code == 0 => fail(format_args!("Cannot save library: {reason}"), 1),
+        _ => ExitCode::from(code),
     }
 }
 
@@ -170,6 +214,8 @@ fn start_terminal() -> io::Result<(DefaultTerminal, Size)> {
     panic::set_hook(Box::new(move |info| {
         let _ = execute!(stdout(), Show);
         default_hook(info);
+        // A panic on a background thread would leave the app running on the restored terminal.
+        process::exit(101);
     }));
     let terminal = ratatui::try_init()?;
     let size = terminal.size()?;

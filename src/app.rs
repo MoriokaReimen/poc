@@ -1,34 +1,50 @@
 //! State, key handling and drawing of the app.
 
+mod help;
+mod podcasts;
+
 use std::ops::ControlFlow;
 
 use ratatui::Frame;
-use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect, Size};
-use ratatui::style::{Color, Style};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Tabs};
+use ratatui::style::Style;
+use ratatui::widgets::{ListState, Paragraph, Tabs};
 
 use crate::text::Texts;
-use crate::{Config, Theme};
+use crate::widgets::{DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, panel};
+use crate::{Action, Config, Event, Language, Library, Theme};
 
 const MIN_SIZE: Size = Size::new(80, 24);
 
 const TAB_COUNT: usize = 4;
+/// The index of the Podcasts tab.
+const PODCASTS: usize = 0;
 
-const HELP_SIZE: Size = Size::new(40, 8);
-/// The cells from the start of a key name to its description.
-const HELP_KEY_WIDTH: usize = 8;
-
-/// The state of the app: the selected tab, an open dialog and the terminal size.
+/// The state of the app: the library, what is selected and open, and the terminal size.
 pub struct App {
     /// Index into the result of `tabs`.
     tab: usize,
-    help_open: bool,
+    dialog: Option<Dialog>,
+    /// The message in the status line, in the language of the screen.
+    message: Option<String>,
+    /// The selection in the podcast list.
+    podcasts: ListState,
+    /// The selection in the episode list of the selected podcast, while that list is open.
+    episodes: Option<ListState>,
     /// The size that was last drawn or reported by a resize.
     size: Size,
     theme: Theme,
     texts: &'static Texts,
+    library: Library,
+}
+
+enum Dialog {
+    Help,
+    /// Holds the input.
+    AddPodcast(String),
+    /// Asks whether to remove the selected podcast.
+    RemovePodcast,
 }
 
 impl App {
@@ -37,57 +53,96 @@ impl App {
     /// `size` is the size of the terminal. Until the first draw, it decides whether keys other than
     /// the quit keys work.
     /// `config` holds the settings of the user. [`Language::Auto`](crate::Language::Auto) gives
-    /// English texts, so resolve the language first.
-    pub fn new(size: Size, config: Config) -> Self {
+    /// English texts, so resolve the language first. `library` is what the last run saved.
+    pub fn new(size: Size, config: Config, library: Library) -> Self {
         Self {
-            tab: 0,
-            help_open: false,
+            tab: PODCASTS,
+            dialog: None,
+            message: None,
+            podcasts: ListState::default().with_selected(Some(0)),
+            episodes: None,
             size,
             theme: config.theme,
             texts: config.language.texts(),
+            library,
         }
     }
 
-    /// Applies a key press or a resize to the state.
+    /// Applies `event`, such as a key press or the result of background work, to the state.
     ///
-    /// Returns [`ControlFlow::Break`] when the user quits.
-    pub fn handle_event(&mut self, event: &Event) -> ControlFlow<()> {
-        match event {
-            Event::Resize(width, height) => self.size = Size::new(*width, *height),
-            Event::Key(key) if key.is_press() => {
-                if self.is_quit(key) {
-                    return ControlFlow::Break(());
-                }
-                self.handle_key(key);
+    /// Returns [`ControlFlow::Break`] when the user quits or a signal arrives, and otherwise
+    /// [`ControlFlow::Continue`]. Both hold the actions to start, in this order.
+    pub fn handle_event(&mut self, event: Event) -> ControlFlow<Vec<Action>, Vec<Action>> {
+        let actions = match event {
+            Event::Terminal(TerminalEvent::Resize(width, height)) => {
+                self.size = Size::new(width, height);
+                Vec::new()
             }
-            _ => {}
-        }
-        ControlFlow::Continue(())
+            Event::Terminal(TerminalEvent::Key(key)) if key.is_press() => {
+                if self.is_quit(&key) {
+                    return ControlFlow::Break(Vec::new());
+                }
+                self.message = None;
+                self.handle_key(&key)
+            }
+            Event::Terminal(_) => Vec::new(),
+            Event::Signal(_) => return ControlFlow::Break(Vec::new()),
+            Event::FeedLoaded { url, result } => self.feed_loaded(&url, result),
+            Event::SaveFailed(reason) => {
+                self.show_error(|texts| (texts.cannot_save_library)(&reason))
+            }
+        };
+        ControlFlow::Continue(actions)
     }
 
     fn is_quit(&self, key: &KeyEvent) -> bool {
         match key.code {
             KeyCode::Char('c') => key.modifiers.contains(KeyModifiers::CONTROL),
-            // Help is not visible on a small terminal, so it does not block `q` there.
+            // Dialogs are not visible on a small terminal, so they do not block `q` there.
             KeyCode::Char('q') => {
-                !has_command_modifier(key) && (!self.help_open || is_too_small(self.size))
+                !has_command_modifier(key) && (self.dialog.is_none() || is_too_small(self.size))
             }
             _ => false,
         }
     }
 
-    fn handle_key(&mut self, key: &KeyEvent) {
+    fn handle_key(&mut self, key: &KeyEvent) -> Vec<Action> {
         if is_too_small(self.size) || has_command_modifier(key) {
-            return;
+            return Vec::new();
         }
-        match key.code {
-            KeyCode::Char('?') => self.help_open = !self.help_open,
-            KeyCode::Esc => self.help_open = false,
-            _ if self.help_open => {}
+        match self.dialog {
+            Some(Dialog::Help) => {
+                if matches!(key.code, KeyCode::Char('?') | KeyCode::Esc) {
+                    self.dialog = None;
+                }
+            }
+            Some(Dialog::AddPodcast(_)) => return self.handle_input_key(key.code),
+            Some(Dialog::RemovePodcast) => return self.handle_confirmation_key(key.code),
+            None => self.handle_main_key(key.code),
+        }
+        Vec::new()
+    }
+
+    /// Handles a key while no dialog is open.
+    fn handle_main_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('?') => self.dialog = Some(Dialog::Help),
             KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
             KeyCode::Char(digit @ '1'..='4') => self.tab = usize::from(digit as u8 - b'1'),
+            _ if self.tab == PODCASTS => self.handle_podcasts_key(code),
             _ => {}
         }
+    }
+
+    /// Shows a message in the status line. It may hold text from outside.
+    fn show(&mut self, message: &str) {
+        self.message = Some(clean(message));
+    }
+
+    /// Shows an error message like [`App::show`], and returns the action that logs it in English.
+    fn show_error(&mut self, message: impl Fn(&Texts) -> String) -> Vec<Action> {
+        self.show(&message(self.texts));
+        vec![Action::Log(clean(&message(Language::En.texts())))]
     }
 
     /// Draws the whole screen, or only the size message when the terminal is too small.
@@ -106,35 +161,58 @@ impl App {
             Constraint::Length(1),
         ]));
         let texts = self.texts;
-        let panels = tabs(texts);
         let labels = (1..)
-            .zip(panels)
+            .zip(tabs(texts))
             .map(|(key, (title, _))| format!(" {key} {title} "));
         let tabs = Tabs::new(labels)
             .padding("", "")
             .select(self.tab)
             .highlight_style(Style::new().reversed());
         frame.render_widget(tabs, tab_bar);
-        let accent = self.theme.accent();
-        let (title, text) = panels[self.tab];
-        draw_panel(frame, content, title, text, accent);
-        draw_panel(
-            frame,
+        self.draw_content(frame, content);
+        let panel = panel(texts.player, self.theme.accent());
+        frame.render_widget(
+            Paragraph::new(texts.nothing_is_playing).block(panel),
             player,
-            texts.player,
-            texts.nothing_is_playing,
-            accent,
         );
-        frame.render_widget(texts.key_hints, status);
-
-        if self.help_open {
-            let dialog = area.centered(
-                Constraint::Length(HELP_SIZE.width),
-                Constraint::Length(HELP_SIZE.height),
-            );
-            frame.render_widget(Clear, dialog);
-            draw_panel(frame, dialog, texts.help, &help(texts), accent);
+        match &self.message {
+            Some(message) => {
+                let message = cut(message, usize::from(status.width - 1));
+                frame.render_widget(format!(" {message}"), status);
+            }
+            None => frame.render_widget(texts.key_hints, status),
         }
+        self.draw_open_dialog(frame);
+    }
+
+    fn draw_content(&mut self, frame: &mut Frame, area: Rect) {
+        if self.tab == PODCASTS && !self.library.podcasts.is_empty() {
+            self.draw_podcasts(frame, area);
+            return;
+        }
+        let (title, text) = tabs(self.texts)[self.tab];
+        let panel = panel(title, self.theme.accent());
+        frame.render_widget(Paragraph::new(text).block(panel), area);
+    }
+
+    fn draw_open_dialog(&self, frame: &mut Frame) {
+        let texts = self.texts;
+        let text_width = usize::from(DIALOG_SIZE.width - PANEL_MARGIN);
+        let (size, title, text) = match &self.dialog {
+            None => return,
+            Some(Dialog::Help) => (help::SIZE, texts.help, help::text(texts)),
+            Some(Dialog::AddPodcast(input)) => {
+                let text = format!("{}\n{}", end(&clean(input), text_width), texts.input_keys);
+                (DIALOG_SIZE, texts.add_podcast, text)
+            }
+            Some(Dialog::RemovePodcast) => {
+                let title = self.selected_podcast().map_or("", |podcast| &podcast.title);
+                let question = cut(&clean(&(texts.remove_question)(title)), text_width);
+                let text = format!("{question}\n{}", texts.confirm_keys);
+                (DIALOG_SIZE, texts.remove_podcast, text)
+            }
+        };
+        draw_dialog(frame, size, title, &text, self.theme.accent());
     }
 }
 
@@ -148,23 +226,6 @@ fn tabs(texts: &Texts) -> [(&'static str, &'static str); TAB_COUNT] {
     ]
 }
 
-/// The text of the help dialog: one row per key, with the descriptions at the same column.
-fn help(texts: &Texts) -> String {
-    [
-        ("1-4", texts.go_to_tab),
-        ("Tab", texts.next_tab),
-        ("?", texts.toggle_help),
-        ("Esc", texts.close),
-        ("q", texts.quit),
-        ("Ctrl+C", texts.quit),
-    ]
-    .map(|(key, description)| {
-        let gap = HELP_KEY_WIDTH.saturating_sub(Line::raw(key).width());
-        format!("{key}{}{description}", " ".repeat(gap))
-    })
-    .join("\n")
-}
-
 fn is_too_small(size: Size) -> bool {
     size.width < MIN_SIZE.width || size.height < MIN_SIZE.height
 }
@@ -173,15 +234,6 @@ fn is_too_small(size: Size) -> bool {
 fn has_command_modifier(key: &KeyEvent) -> bool {
     key.modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-}
-
-/// Draws `text` in a bordered box with `title` in the color `accent`, as panels and dialogs look.
-fn draw_panel(frame: &mut Frame, area: Rect, title: &str, text: &str, accent: Color) {
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .title(Line::styled(format!(" {title} "), accent))
-        .padding(Padding::horizontal(1));
-    frame.render_widget(Paragraph::new(text).block(block), area);
 }
 
 #[cfg(test)]
@@ -205,13 +257,13 @@ mod tests {
             .collect()
     }
 
-    fn press(app: &mut App, code: KeyCode) -> ControlFlow<()> {
-        app.handle_event(&Event::Key(code.into()))
+    fn press(app: &mut App, code: KeyCode) -> ControlFlow<Vec<Action>, Vec<Action>> {
+        app.handle_event(Event::Terminal(TerminalEvent::Key(code.into())))
     }
 
     #[test]
     fn fr_6_esc_without_a_dialog_does_nothing() {
-        let mut app = App::new(Size::new(80, 24), Config::default());
+        let mut app = App::new(Size::new(80, 24), Config::default(), Library::default());
         let before = rows(&mut app, 80, 24);
 
         assert!(press(&mut app, KeyCode::Esc).is_continue());
@@ -221,7 +273,7 @@ mod tests {
 
     #[test]
     fn c_1_keys_of_later_features_do_nothing() {
-        let mut app = App::new(Size::new(80, 24), Config::default());
+        let mut app = App::new(Size::new(80, 24), Config::default(), Library::default());
         let before = rows(&mut app, 80, 24);
 
         for code in [
@@ -240,7 +292,7 @@ mod tests {
 
     #[test]
     fn c_1_key_releases_and_ctrl_or_alt_combinations_do_nothing() {
-        let mut app = App::new(Size::new(80, 24), Config::default());
+        let mut app = App::new(Size::new(80, 24), Config::default(), Library::default());
         let before = rows(&mut app, 80, 24);
 
         for code in ['q', '2', '?'].map(KeyCode::Char) {
@@ -249,7 +301,11 @@ mod tests {
                 KeyEvent::new(code, KeyModifiers::ALT),
                 KeyEvent::new_with_kind(code, KeyModifiers::NONE, KeyEventKind::Release),
             ] {
-                assert!(app.handle_event(&Event::Key(key)).is_continue(), "{key:?}");
+                assert!(
+                    app.handle_event(Event::Terminal(TerminalEvent::Key(key)))
+                        .is_continue(),
+                    "{key:?}"
+                );
                 assert_eq!(rows(&mut app, 80, 24), before, "{key:?}");
             }
         }
@@ -257,9 +313,12 @@ mod tests {
 
     #[test]
     fn c_8_q_quits_on_a_small_terminal_with_help_open() {
-        let mut app = App::new(Size::new(80, 24), Config::default());
+        let mut app = App::new(Size::new(80, 24), Config::default(), Library::default());
         assert!(press(&mut app, KeyCode::Char('?')).is_continue());
-        assert!(app.handle_event(&Event::Resize(79, 24)).is_continue());
+        assert!(
+            app.handle_event(Event::Terminal(TerminalEvent::Resize(79, 24)))
+                .is_continue()
+        );
 
         assert!(press(&mut app, KeyCode::Char('q')).is_break());
     }
@@ -267,7 +326,7 @@ mod tests {
     /// The terminal may be resized between reading its size and the first event.
     #[test]
     fn fr_10_keys_follow_the_size_that_was_last_drawn() {
-        let mut app = App::new(Size::new(79, 24), Config::default());
+        let mut app = App::new(Size::new(79, 24), Config::default(), Library::default());
         rows(&mut app, 80, 24);
         assert!(press(&mut app, KeyCode::Char('2')).is_continue());
         assert!(rows(&mut app, 80, 24)[1].starts_with("╭ My Lists ─"));
@@ -279,37 +338,37 @@ mod tests {
 
     #[test]
     fn fr_5_help_is_centered_on_a_larger_terminal() {
-        let mut app = App::new(Size::new(100, 30), Config::default());
+        let mut app = App::new(Size::new(100, 31), Config::default(), Library::default());
         assert!(press(&mut app, KeyCode::Char('?')).is_continue());
 
-        let rows = rows(&mut app, 100, 30);
+        let rows = rows(&mut app, 100, 31);
 
-        // The 40x8 dialog of help-80x24.txt has 30 columns and 11 rows free on each side.
-        let inside = |row: usize| rows[row - 1].chars().skip(30).take(40).collect::<String>();
-        assert_eq!(inside(12), format!("╭ Help {}╮", "─".repeat(32)));
-        assert_eq!(inside(19), format!("╰{}╯", "─".repeat(38)));
+        // The 50x21 dialog has 25 columns and 5 rows free on each side.
+        let inside = |row: usize| rows[row - 1].chars().skip(25).take(50).collect::<String>();
+        assert_eq!(inside(6), format!("╭ Help {}╮", "─".repeat(42)));
+        assert_eq!(inside(26), format!("╰{}╯", "─".repeat(48)));
     }
 
     #[test]
     fn fr_10_size_message_is_cut_off_at_the_right_edge() {
-        let mut app = App::new(Size::new(10, 2), Config::default());
+        let mut app = App::new(Size::new(10, 2), Config::default(), Library::default());
         assert_eq!(rows(&mut app, 10, 2), ["Terminal t", ""]);
     }
 
     #[test]
     fn fr_10_size_message_survives_a_one_cell_terminal() {
-        let mut app = App::new(Size::new(1, 1), Config::default());
+        let mut app = App::new(Size::new(1, 1), Config::default(), Library::default());
         assert_eq!(rows(&mut app, 1, 1), ["T"]);
     }
 
     #[test]
     fn fr_10_one_large_side_does_not_make_up_for_a_small_one() {
-        let mut wide = App::new(Size::new(200, 23), Config::default());
+        let mut wide = App::new(Size::new(200, 23), Config::default(), Library::default());
         assert_eq!(
             rows(&mut wide, 200, 23)[0],
             "Terminal too small: 200x23 (need 80x24)"
         );
-        let mut tall = App::new(Size::new(79, 60), Config::default());
+        let mut tall = App::new(Size::new(79, 60), Config::default(), Library::default());
         assert_eq!(
             rows(&mut tall, 79, 60)[0],
             "Terminal too small: 79x60 (need 80x24)"
@@ -325,7 +384,7 @@ mod tests {
         };
         for (width, expected) in [(10, "端末が小さ"), (9, "端末が小"), (2, "端"), (1, "")]
         {
-            let mut app = App::new(Size::new(width, 1), config.clone());
+            let mut app = App::new(Size::new(width, 1), config.clone(), Library::default());
             let row = rows(&mut app, width, 1).remove(0);
             // The cell after each full-width character is a space.
             assert_eq!(row.replace(' ', ""), expected, "{width}");

@@ -1,9 +1,11 @@
 //! Acceptance tests of `specs/signal-exit/requirement.md`.
 
+mod common;
+
 use std::io;
 
-use poc::{App, Config, Event, Screen, Signal, run};
-use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode};
+use common::{FakeWorker, key};
+use poc::{App, Config, Event, Library, Screen, Signal, run};
 use ratatui::layout::Size;
 
 /// Counts the restores; `restore_error` makes them fail.
@@ -32,8 +34,9 @@ fn exit_code(width: u16, mut screen: FakeScreen, events: Vec<Event>) -> u8 {
     let mut events = events.into_iter();
     let mut err = Vec::new();
     let code = run(
-        App::new(Size::new(width, 24), Config::default()),
+        App::new(Size::new(width, 24), Config::default(), Library::default()),
         &mut screen,
+        &mut FakeWorker::default(),
         || Ok(events.next().expect("the app did not end")),
         &mut err,
     );
@@ -64,10 +67,7 @@ fn ac_2_sighup_exits_with_129() {
 
 #[test]
 fn ac_3_sigterm_ends_the_app_while_help_is_open() {
-    let events = vec![
-        Event::Terminal(TerminalEvent::Key(KeyCode::Char('?').into())),
-        Event::Signal(Signal::Terminate),
-    ];
+    let events = vec![key('?'), Event::Signal(Signal::Terminate)];
     assert_eq!(exit_code(80, FakeScreen::default(), events), 143);
 }
 

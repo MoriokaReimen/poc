@@ -1,0 +1,198 @@
+//! The library: the subscribed podcasts with their episodes, as `library.json` keeps them.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+const VERSION: i64 = 1;
+
+/// The part of `library.json` that every version has.
+#[derive(Deserialize)]
+struct Header {
+    version: i64,
+}
+
+/// The whole `library.json`.
+#[derive(Serialize)]
+struct Content<'a> {
+    version: i64,
+    #[serde(flatten)]
+    library: &'a Library,
+}
+
+/// Everything that POC keeps between runs. The default is the empty library.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Library {
+    /// The subscribed podcasts, in the order they were added.
+    pub podcasts: Vec<Podcast>,
+}
+
+/// A subscribed feed.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Podcast {
+    /// The URL of the feed, as the user entered it. No two podcasts of a library have the same.
+    pub url: String,
+    /// The title from the feed, or the URL when the feed has none. It may hold control characters.
+    pub title: String,
+    /// The episodes, newest first; those without a date come last, in feed order.
+    pub episodes: Vec<Episode>,
+}
+
+/// An entry of a feed that has an audio file.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Episode {
+    /// The ID of the entry, or the audio URL when it has none.
+    pub id: String,
+    /// The title of the entry, or the audio URL when it has none. It may hold control characters.
+    pub title: String,
+    /// When the episode was published, if the feed says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<DateTime<Utc>>,
+    /// The URL of the audio file.
+    pub audio_url: String,
+}
+
+impl Library {
+    /// Reads a library from `text`, the content of `library.json`.
+    ///
+    /// Unknown keys are ignored, and missing optional keys get their defaults.
+    ///
+    /// # Errors
+    /// Returns the reason in English: `unsupported version <n>` when `version` is not 1, whatever
+    /// the rest looks like, and otherwise the message of the JSON parser.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        // First, because a later version may use other types for the same keys.
+        let header: Header = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        if header.version != VERSION {
+            return Err(format!("unsupported version {}", header.version));
+        }
+        serde_json::from_str(text).map_err(|error| error.to_string())
+    }
+
+    /// Returns the content of `library.json` for this library, with `version` 1.
+    ///
+    /// An episode without a date has no key `published`.
+    pub fn to_json(&self) -> String {
+        let content = Content {
+            version: VERSION,
+            library: self,
+        };
+        // Only maps with keys that are not strings and failing `Serialize` impls give an error.
+        serde_json::to_string_pretty(&content).expect("the library has only string keys")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// The example of the spec.
+    fn example() -> Value {
+        json!({
+            "version": 1,
+            "podcasts": [{
+                "url": "https://example.com/feed.xml",
+                "title": "Example Show",
+                "episodes": [{
+                    "id": "ep-2",
+                    "title": "Second",
+                    "published": "2026-12-02T08:00:00Z",
+                    "audio_url": "https://example.com/2.mp3"
+                }]
+            }]
+        })
+    }
+
+    fn library() -> Library {
+        Library {
+            podcasts: vec![Podcast {
+                url: "https://example.com/feed.xml".to_owned(),
+                title: "Example Show".to_owned(),
+                episodes: vec![Episode {
+                    id: "ep-2".to_owned(),
+                    title: "Second".to_owned(),
+                    published: Some("2026-12-02T08:00:00Z".parse().unwrap()),
+                    audio_url: "https://example.com/2.mp3".to_owned(),
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn fr_15_library_is_read_with_any_line_ending() {
+        let text = serde_json::to_string_pretty(&example()).unwrap();
+        assert_eq!(Library::parse(&text), Ok(library()));
+        assert_eq!(Library::parse(&format!("{text}\n")), Ok(library()));
+        let text = text.replace('\n', "\r\n");
+        assert_eq!(Library::parse(&text), Ok(library()));
+    }
+
+    #[test]
+    fn fr_14_library_is_written_in_the_format_of_the_spec() {
+        let json: Value = serde_json::from_str(&library().to_json()).unwrap();
+        assert_eq!(json, example());
+    }
+
+    #[test]
+    fn fr_14_episode_without_a_date_has_no_published_key() {
+        let mut library = library();
+        library.podcasts[0].episodes[0].published = None;
+        let mut expected = example();
+        let episode = &mut expected["podcasts"][0]["episodes"][0];
+        episode.as_object_mut().unwrap().remove("published");
+
+        let text = library.to_json();
+
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+        assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    #[test]
+    fn fr_14_control_characters_survive_a_round_trip() {
+        let mut library = library();
+        library.podcasts[0].title = "a\u{1b}\n\"日本語\\".to_owned();
+        assert_eq!(Library::parse(&library.to_json()), Ok(library));
+    }
+
+    #[test]
+    fn fr_15_unknown_keys_are_ignored_and_podcasts_are_optional() {
+        let text = r#"{"version": 1, "later": {"a": [1]}}"#;
+        assert_eq!(Library::parse(text), Ok(Library::default()));
+
+        let mut value = example();
+        value["podcasts"][0]["later"] = json!(1);
+        value["podcasts"][0]["episodes"][0]["later"] = json!("x");
+        assert_eq!(Library::parse(&value.to_string()), Ok(library()));
+    }
+
+    #[test]
+    fn fr_16_other_versions_are_not_supported() {
+        for (text, version) in [
+            (r#"{"version": 2}"#, 2),
+            (r#"{"version": 0, "podcasts": []}"#, 0),
+            // A later version may use another format for the same key.
+            (r#"{"podcasts": 5, "version": 3}"#, 3),
+        ] {
+            let reason = format!("unsupported version {version}");
+            assert_eq!(Library::parse(text), Err(reason), "{text}");
+        }
+    }
+
+    #[test]
+    fn fr_16_text_that_is_not_a_library_is_an_error() {
+        for text in [
+            "",
+            " \r\n\t",
+            "{",
+            "[]",
+            "{}",
+            r#"{"version": "1"}"#,
+            r#"{"version": 1, "podcasts": [{"title": "no URL"}]}"#,
+        ] {
+            // The messages belong to the parser.
+            assert_ne!(Library::parse(text).unwrap_err(), "", "{text:?}");
+        }
+    }
+}

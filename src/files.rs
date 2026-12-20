@@ -1,0 +1,149 @@
+//! The files of POC in its data and state directories.
+//!
+//! The functions block, so the app calls them at startup or on a background thread only.
+
+use std::ffi::OsString;
+use std::fmt::Display;
+use std::fs::{self, File, TryLockError};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+
+use crate::Library;
+
+const LIBRARY: &str = "library.json";
+const LOG: &str = "poc.log";
+
+/// The largest log file that is kept at startup, in bytes.
+const MAX_LOG_SIZE: u64 = 1_000_000;
+
+/// Returns the directory `poc` in an XDG (Cross-Desktop Group) base directory.
+///
+/// `xdg` is the value of the `XDG_*` variable and `home` the one of `HOME`; an empty value counts
+/// as not set. `default` is the base directory inside the home directory, such as `.local/share`.
+/// Returns `None` when neither variable is set.
+pub fn app_directory(
+    xdg: Option<OsString>,
+    home: Option<OsString>,
+    default: &str,
+) -> Option<PathBuf> {
+    let directory =
+        |value: Option<OsString>| value.filter(|value| !value.is_empty()).map(PathBuf::from);
+    directory(xdg)
+        .or_else(|| directory(home).map(|home| home.join(default)))
+        .map(|base| base.join("poc"))
+}
+
+/// Creates `data_dir` if needed and locks it for this process, until the returned file is dropped.
+///
+/// # Errors
+/// Returns `already running` when the directory is locked, and `<path>: <reason>` when the lock
+/// file cannot be used.
+pub fn lock_data(data_dir: &Path) -> Result<File, String> {
+    let path = data_dir.join("poc.lock");
+    let file = fs::create_dir_all(data_dir)
+        .and_then(|()| File::create(&path))
+        .map_err(|error| with_path(&path, error))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err("already running".to_owned()),
+        Err(TryLockError::Error(error)) => Err(with_path(&path, error)),
+    }
+}
+
+/// Returns the error message `<path>: <reason>`.
+fn with_path(path: &Path, reason: impl Display) -> String {
+    format!("{}: {reason}", path.display())
+}
+
+/// Reads `library.json` in `data_dir`. A missing file gives the empty library.
+///
+/// # Errors
+/// Returns `<path>: <reason>` when the file cannot be read or [`Library::parse`] fails.
+pub fn load_library(data_dir: &Path) -> Result<Library, String> {
+    let path = data_dir.join(LIBRARY);
+    match fs::read_to_string(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Library::default()),
+        Err(error) => Err(with_path(&path, error)),
+        Ok(text) => Library::parse(&text).map_err(|reason| with_path(&path, reason)),
+    }
+}
+
+/// Replaces `library.json` in the existing directory `data_dir`.
+///
+/// The content goes to a temporary file in the same directory, which is synced and then renamed,
+/// so an interrupted write never damages the old file.
+///
+/// # Errors
+/// Returns the error of the system. The old file is then unchanged.
+pub fn save_library(data_dir: &Path, library: &Library) -> io::Result<()> {
+    let temporary = data_dir.join("library.json.tmp");
+    let mut file = File::create(&temporary)?;
+    let result = file
+        .write_all(library.to_json().as_bytes())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&temporary, data_dir.join(LIBRARY)));
+    if result.is_err() {
+        // The first error is the one to report.
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Creates `state_dir` if needed, and empties `poc.log` in it when it is larger than 1 MB
+/// (1,000,000 bytes).
+///
+/// # Errors
+/// Returns the error of the system. The app ignores it.
+pub fn prepare_log(state_dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(state_dir)?;
+    let path = state_dir.join(LOG);
+    if fs::metadata(&path).is_ok_and(|log| log.len() > MAX_LOG_SIZE) {
+        File::create(path)?;
+    }
+    Ok(())
+}
+
+/// Adds the line `<time> <message>` to `poc.log` in `state_dir`, with `time` in whole seconds.
+///
+/// # Errors
+/// Returns the error of the system. The app ignores it.
+pub fn append_log(state_dir: &Path, time: DateTime<Utc>, message: &str) -> io::Result<()> {
+    let time = time.to_rfc3339_opts(SecondsFormat::Secs, true);
+    let mut log = File::options()
+        .create(true)
+        .append(true)
+        .open(state_dir.join(LOG))?;
+    log.write_all(format!("{time} {message}\n").as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The data directory for these values of `XDG_DATA_HOME` and `HOME`.
+    fn data_dir(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+        app_directory(xdg.map(Into::into), home.map(Into::into), ".local/share")
+    }
+
+    #[test]
+    fn c_18_xdg_variable_comes_before_home() {
+        let expected = Some(PathBuf::from("/xdg/poc"));
+        assert_eq!(data_dir(Some("/xdg"), Some("/home/me")), expected);
+        assert_eq!(data_dir(Some("/xdg"), None), expected);
+    }
+
+    #[test]
+    fn c_18_home_is_used_without_the_xdg_variable() {
+        let expected = Some(PathBuf::from("/home/me/.local/share/poc"));
+        assert_eq!(data_dir(None, Some("/home/me")), expected);
+        assert_eq!(data_dir(Some(""), Some("/home/me")), expected);
+    }
+
+    #[test]
+    fn c_18_there_is_no_directory_without_a_home() {
+        assert_eq!(data_dir(None, None), None);
+        assert_eq!(data_dir(Some(""), Some("")), None);
+    }
+}

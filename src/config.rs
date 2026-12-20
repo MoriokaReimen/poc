@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use ratatui::style::Color;
 use serde::Deserialize;
 
+use crate::app_directory;
+
 /// The settings of the user.
 ///
 /// [`Config::default`] holds the values that apply when the file or a key is missing.
@@ -106,11 +108,8 @@ impl Config {
     /// The arguments are the values of the environment variables `XDG_CONFIG_HOME` and `HOME`.
     /// An empty value counts as not set. Returns `None` when neither is set.
     pub fn path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-        let directory =
-            |value: Option<OsString>| value.filter(|value| !value.is_empty()).map(PathBuf::from);
-        directory(xdg_config_home)
-            .or_else(|| directory(home).map(|home| home.join(".config")))
-            .map(|config_home| config_home.join("poc/config.toml"))
+        app_directory(xdg_config_home, home, ".config")
+            .map(|directory| directory.join("config.toml"))
     }
 }
 
