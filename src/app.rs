@@ -9,35 +9,26 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Tabs};
 
+use crate::text::Texts;
 use crate::{Config, Theme};
 
 const MIN_SIZE: Size = Size::new(80, 24);
 
-/// The title of each tab and its text while it is empty, in the order of the keys `1` to `4`.
-const TABS: [(&str, &str); 4] = [
-    ("Podcasts", "No podcasts yet"),
-    ("My Lists", "No lists yet"),
-    ("YouTube Music", "No tracks yet"),
-    ("Downloads", "No downloads yet"),
-];
+const TAB_COUNT: usize = 4;
 
 const HELP_SIZE: Size = Size::new(40, 8);
-const HELP: &str = "\
-1-4     Go to tab
-Tab     Next tab
-?       Open or close help
-Esc     Close
-q       Quit
-Ctrl+C  Quit";
+/// The cells from the start of a key name to its description.
+const HELP_KEY_WIDTH: usize = 8;
 
 /// The state of the app: the selected tab, an open dialog and the terminal size.
 pub struct App {
-    /// Index into `TABS`.
+    /// Index into the result of `tabs`.
     tab: usize,
     help_open: bool,
     /// The size that was last drawn or reported by a resize.
     size: Size,
     theme: Theme,
+    texts: &'static Texts,
 }
 
 impl App {
@@ -45,13 +36,15 @@ impl App {
     ///
     /// `size` is the size of the terminal. Until the first draw, it decides whether keys other than
     /// the quit keys work.
-    /// `config` holds the settings of the user.
+    /// `config` holds the settings of the user. [`Language::Auto`](crate::Language::Auto) gives
+    /// English texts, so resolve the language first.
     pub fn new(size: Size, config: Config) -> Self {
         Self {
             tab: 0,
             help_open: false,
             size,
             theme: config.theme,
+            texts: config.language.texts(),
         }
     }
 
@@ -91,7 +84,7 @@ impl App {
             KeyCode::Char('?') => self.help_open = !self.help_open,
             KeyCode::Esc => self.help_open = false,
             _ if self.help_open => {}
-            KeyCode::Tab => self.tab = (self.tab + 1) % TABS.len(),
+            KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
             KeyCode::Char(digit @ '1'..='4') => self.tab = usize::from(digit as u8 - b'1'),
             _ => {}
         }
@@ -102,9 +95,7 @@ impl App {
         let area = frame.area();
         self.size = area.as_size();
         if is_too_small(self.size) {
-            let (width, height) = (area.width, area.height);
-            let message = format!("Terminal too small: {width}x{height} (need {MIN_SIZE})");
-            frame.render_widget(message, area);
+            frame.render_widget((self.texts.too_small)(self.size, MIN_SIZE), area);
             return;
         }
 
@@ -114,8 +105,10 @@ impl App {
             Constraint::Length(3),
             Constraint::Length(1),
         ]));
+        let texts = self.texts;
+        let panels = tabs(texts);
         let labels = (1..)
-            .zip(TABS)
+            .zip(panels)
             .map(|(key, (title, _))| format!(" {key} {title} "));
         let tabs = Tabs::new(labels)
             .padding("", "")
@@ -123,10 +116,16 @@ impl App {
             .highlight_style(Style::new().reversed());
         frame.render_widget(tabs, tab_bar);
         let accent = self.theme.accent();
-        let (title, text) = TABS[self.tab];
+        let (title, text) = panels[self.tab];
         draw_panel(frame, content, title, text, accent);
-        draw_panel(frame, player, "Player", "Nothing is playing", accent);
-        frame.render_widget(" ? Help  q Quit", status);
+        draw_panel(
+            frame,
+            player,
+            texts.player,
+            texts.nothing_is_playing,
+            accent,
+        );
+        frame.render_widget(texts.key_hints, status);
 
         if self.help_open {
             let dialog = area.centered(
@@ -134,9 +133,36 @@ impl App {
                 Constraint::Length(HELP_SIZE.height),
             );
             frame.render_widget(Clear, dialog);
-            draw_panel(frame, dialog, "Help", HELP, accent);
+            draw_panel(frame, dialog, texts.help, &help(texts), accent);
         }
     }
+}
+
+/// The title of each tab and its text while it is empty, in the order of the keys `1` to `4`.
+fn tabs(texts: &Texts) -> [(&'static str, &'static str); TAB_COUNT] {
+    [
+        (texts.podcasts, texts.no_podcasts),
+        (texts.my_lists, texts.no_lists),
+        (texts.youtube_music, texts.no_tracks),
+        (texts.downloads, texts.no_downloads),
+    ]
+}
+
+/// The text of the help dialog: one row per key, with the descriptions at the same column.
+fn help(texts: &Texts) -> String {
+    [
+        ("1-4", texts.go_to_tab),
+        ("Tab", texts.next_tab),
+        ("?", texts.toggle_help),
+        ("Esc", texts.close),
+        ("q", texts.quit),
+        ("Ctrl+C", texts.quit),
+    ]
+    .map(|(key, description)| {
+        let gap = HELP_KEY_WIDTH.saturating_sub(Line::raw(key).width());
+        format!("{key}{}{description}", " ".repeat(gap))
+    })
+    .join("\n")
 }
 
 fn is_too_small(size: Size) -> bool {
@@ -288,5 +314,21 @@ mod tests {
             rows(&mut tall, 79, 60)[0],
             "Terminal too small: 79x60 (need 80x24)"
         );
+    }
+
+    /// C-11: a full-width character that does not fit is left out, not cut in half.
+    #[test]
+    fn ui_language_fr_4_size_message_is_cut_between_full_width_characters() {
+        let config = Config {
+            language: crate::Language::Ja,
+            ..Config::default()
+        };
+        for (width, expected) in [(10, "端末が小さ"), (9, "端末が小"), (2, "端"), (1, "")]
+        {
+            let mut app = App::new(Size::new(width, 1), config.clone());
+            let row = rows(&mut app, width, 1).remove(0);
+            // The cell after each full-width character is a space.
+            assert_eq!(row.replace(' ', ""), expected, "{width}");
+        }
     }
 }
