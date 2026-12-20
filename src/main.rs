@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use poc::{
     App, BackgroundWorker, Config, Event, Library, Screen, Signal, app_directory, load_library,
-    lock_data, prepare_log, run, write_error,
+    lock_data, prepare_log, prepare_media, run, write_error,
 };
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::{cursor::Show, event, execute};
@@ -68,7 +68,7 @@ fn start() -> Result<ExitCode, String> {
     let data_dir = directory("XDG_DATA_HOME", ".local/share").ok_or("HOME is not set")?;
     // Held until the app has ended.
     let _lock = lock_data(&data_dir)?;
-    let library = load_library(&data_dir)?;
+    let mut library = load_library(&data_dir)?;
     if !io::stdin().is_terminal() || !stdout().is_terminal() {
         return Err("not a terminal".to_owned());
     }
@@ -78,6 +78,7 @@ fn start() -> Result<ExitCode, String> {
         // C-27: a log that cannot be written is ignored.
         let _ = prepare_log(state_dir);
     }
+    prepare_media(&data_dir, &mut library);
     let (sender, events) = channel();
     let worker = BackgroundWorker::new(data_dir, state_dir, sender.clone());
     Ok(run_in_terminal(config, library, worker, sender, &events))

@@ -1,5 +1,7 @@
 //! The library: the subscribed podcasts with their episodes, as `library.json` keeps them.
 
+use std::cmp::Reverse;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -50,9 +52,111 @@ pub struct Episode {
     pub published: Option<DateTime<Utc>>,
     /// The URL of the audio file.
     pub audio_url: String,
+    /// What POC knows about the audio file of the episode.
+    #[serde(flatten)]
+    pub state: ItemState,
+}
+
+/// What POC keeps about an item that can be downloaded. Its keys are part of the item in
+/// `library.json`; a key without a value is left out.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ItemState {
+    /// The name of the finished file in the media directory, or `None` when it is not downloaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The size of the file in bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// When the download finished.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloaded_at: Option<DateTime<Utc>>,
+}
+
+impl ItemState {
+    /// Makes the item one that is not downloaded.
+    pub(crate) fn forget_file(&mut self) {
+        self.file = None;
+        self.size = None;
+        self.downloaded_at = None;
+    }
+}
+
+/// Names an item of the library that can be downloaded.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ItemKey {
+    /// An episode of a subscribed podcast.
+    Episode {
+        /// The URL of the podcast.
+        podcast: String,
+        /// The ID of the episode, which is unique only in its podcast.
+        id: String,
+    },
+}
+
+/// An item of the library, with what downloads need to know about it.
+pub(crate) struct Item<'a> {
+    pub(crate) key: ItemKey,
+    /// It may hold control characters.
+    pub(crate) title: &'a str,
+    /// The URL of the audio file.
+    pub(crate) url: &'a str,
+    pub(crate) state: &'a ItemState,
+}
+
+impl Podcast {
+    /// Returns `episode`, which must be one of this podcast, as an item.
+    pub(crate) fn item<'a>(&self, episode: &'a Episode) -> Item<'a> {
+        Item {
+            key: ItemKey::Episode {
+                podcast: self.url.clone(),
+                id: episode.id.clone(),
+            },
+            title: &episode.title,
+            url: &episode.audio_url,
+            state: &episode.state,
+        }
+    }
 }
 
 impl Library {
+    /// The item that `key` names, or `None` when it is no longer in the library.
+    pub(crate) fn item(&self, key: &ItemKey) -> Option<Item<'_>> {
+        let ItemKey::Episode { podcast, id } = key;
+        let podcast = self.podcasts.iter().find(|p| p.url == *podcast)?;
+        let episode = podcast.episodes.iter().find(|e| e.id == *id)?;
+        Some(podcast.item(episode))
+    }
+
+    /// The state of the item that `key` names, see [`Library::item`].
+    pub(crate) fn state_mut(&mut self, key: &ItemKey) -> Option<&mut ItemState> {
+        let ItemKey::Episode { podcast, id } = key;
+        let podcast = self.podcasts.iter_mut().find(|p| p.url == *podcast)?;
+        let episode = podcast.episodes.iter_mut().find(|e| e.id == *id)?;
+        Some(&mut episode.state)
+    }
+
+    /// The states of all items.
+    pub(crate) fn states_mut(&mut self) -> impl Iterator<Item = &mut ItemState> {
+        let episodes = self.podcasts.iter_mut().flat_map(|p| &mut p.episodes);
+        episodes.map(|episode| &mut episode.state)
+    }
+
+    /// The downloaded items, the newest download first.
+    pub(crate) fn downloaded(&self) -> Vec<Item<'_>> {
+        let mut items: Vec<Item> = self
+            .podcasts
+            .iter()
+            .flat_map(|podcast| {
+                let episodes = podcast.episodes.iter();
+                let downloaded = episodes.filter(|episode| episode.state.file.is_some());
+                downloaded.map(|episode| podcast.item(episode))
+            })
+            .collect();
+        items.sort_by_key(|item| Reverse(item.state.downloaded_at));
+        items
+    }
+
     /// Reads a library from `text`, the content of `library.json`.
     ///
     /// Unknown keys are ignored, and missing optional keys get their defaults.
@@ -115,6 +219,7 @@ mod tests {
                     title: "Second".to_owned(),
                     published: Some("2026-12-02T08:00:00Z".parse().unwrap()),
                     audio_url: "https://example.com/2.mp3".to_owned(),
+                    state: ItemState::default(),
                 }],
             }],
         }
@@ -142,6 +247,26 @@ mod tests {
         let mut expected = example();
         let episode = &mut expected["podcasts"][0]["episodes"][0];
         episode.as_object_mut().unwrap().remove("published");
+
+        let text = library.to_json();
+
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+        assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    #[test]
+    fn episode_download_file_format_is_the_one_of_the_spec() {
+        let mut library = library();
+        library.podcasts[0].episodes[0].state = ItemState {
+            file: Some("1.mp3".to_owned()),
+            size: Some(1_200_000),
+            downloaded_at: Some("2026-12-20T10:00:00Z".parse().unwrap()),
+        };
+        let mut expected = example();
+        let episode = &mut expected["podcasts"][0]["episodes"][0];
+        episode["file"] = json!("1.mp3");
+        episode["size"] = json!(1_200_000);
+        episode["downloaded_at"] = json!("2026-12-20T10:00:00Z");
 
         let text = library.to_json();
 

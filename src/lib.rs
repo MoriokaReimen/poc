@@ -4,9 +4,11 @@
 
 mod app;
 mod config;
+mod download;
 mod feed;
 mod files;
 mod library;
+mod queue;
 mod text;
 mod widgets;
 mod worker;
@@ -15,15 +17,19 @@ use std::fmt::Display;
 use std::io::{self, Write};
 use std::ops::ControlFlow;
 
+use chrono::{DateTime, Utc};
 use ratatui::crossterm::event;
 
 use widgets::clean;
 
 pub use app::App;
-pub use config::{Config, ConfigError, Language, Theme};
+pub use config::{Config, ConfigError, DownloadConfig, Language, Theme};
+pub use download::{DownloadError, DownloadedFile, download};
 pub use feed::{LoadError, load_feed, parse_feed};
-pub use files::{app_directory, append_log, load_library, lock_data, prepare_log, save_library};
-pub use library::{Episode, Library, Podcast};
+pub use files::{
+    app_directory, append_log, load_library, lock_data, prepare_log, prepare_media, save_library,
+};
+pub use library::{Episode, ItemKey, ItemState, Library, Podcast};
 pub use worker::{Action, BackgroundWorker, Worker};
 
 /// What the run loop waits for.
@@ -42,6 +48,34 @@ pub enum Event {
     },
     /// [`Action::SaveLibrary`] failed with this reason.
     SaveFailed(String),
+    /// More data has arrived for an [`Action::Download`]. The worker may leave some of these out.
+    DownloadProgress {
+        /// The ID of the action.
+        id: u64,
+        /// The bytes that have arrived so far.
+        received: u64,
+        /// The size of the whole file, if the server says so.
+        total: Option<u64>,
+    },
+    /// [`Action::Download`] has ended. This can still arrive after [`Action::CancelDownload`], and
+    /// then even with a finished file, which nobody needs any more.
+    DownloadFinished {
+        /// The ID of the action.
+        id: u64,
+        /// When it ended.
+        time: DateTime<Utc>,
+        /// The finished file, or why there is none.
+        result: Result<DownloadedFile, DownloadError>,
+    },
+    /// [`Action::DeleteFile`] has ended.
+    FileDeleted {
+        /// The title of the action.
+        title: String,
+        /// The file name of the action.
+        file: String,
+        /// The reason of the system when the file is still there.
+        result: Result<(), String>,
+    },
 }
 
 /// A signal that ends the app.

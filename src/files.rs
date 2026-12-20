@@ -14,6 +14,8 @@ use crate::Library;
 
 const LIBRARY: &str = "library.json";
 const LOG: &str = "poc.log";
+/// The directory of the audio files.
+pub(crate) const MEDIA: &str = "media";
 
 /// The largest log file that is kept at startup, in bytes.
 const MAX_LOG_SIZE: u64 = 1_000_000;
@@ -91,6 +93,52 @@ pub fn save_library(data_dir: &Path, library: &Library) -> io::Result<()> {
     result
 }
 
+/// Prepares the directory `media` in `data_dir` at startup, before any download runs.
+///
+/// Creates it if needed, deletes the `.part` files in it, and removes the file, the size and the
+/// download time of each item in `library` whose file is missing or whose file name is not allowed
+/// (see `media_path`). Other files in the directory stay.
+///
+/// Errors are ignored: a later download reports them. An item keeps its file when the system
+/// cannot say whether it exists, so that a temporary problem loses no data.
+pub fn prepare_media(data_dir: &Path, library: &mut Library) {
+    let media = data_dir.join(MEDIA);
+    let _ = fs::create_dir_all(&media);
+    for entry in fs::read_dir(&media).into_iter().flatten().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "part") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    for state in library.states_mut() {
+        let Some(file) = &state.file else { continue };
+        let path = media_path(data_dir, file);
+        if path.is_none_or(|path| matches!(path.try_exists(), Ok(false))) {
+            state.forget_file();
+        }
+    }
+}
+
+/// Returns the path of `file` in the directory `media` in `data_dir`.
+///
+/// Returns `None` when `file` is not a plain file name: when it is empty, contains `/` or is `.`
+/// or `..`. It comes from `library.json`, so it must never lead out of the directory.
+fn media_path(data_dir: &Path, file: &str) -> Option<PathBuf> {
+    let is_plain = !matches!(file, "" | "." | "..") && !file.contains('/');
+    is_plain.then(|| data_dir.join(MEDIA).join(file))
+}
+
+/// Deletes `file` in the directory `media` in `data_dir`. A missing file counts as deleted.
+///
+/// # Errors
+/// Returns the error of the system, or `invalid file name` when `media_path` does not allow it.
+pub(crate) fn delete_media(data_dir: &Path, file: &str) -> io::Result<()> {
+    let path = media_path(data_dir, file).ok_or_else(|| io::Error::other("invalid file name"))?;
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 /// Creates `state_dir` if needed, and empties `poc.log` in it when it is larger than 1 MB
 /// (1,000,000 bytes).
 ///
@@ -125,6 +173,28 @@ mod tests {
     /// The data directory for these values of `XDG_DATA_HOME` and `HOME`.
     fn data_dir(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
         app_directory(xdg.map(Into::into), home.map(Into::into), ".local/share")
+    }
+
+    #[test]
+    fn episode_download_ac_11_only_a_plain_name_is_a_media_file() {
+        let path = |file| media_path(Path::new("/data/poc"), file);
+        for file in ["1.mp3", "1", "..mp3", "a b"] {
+            let expected = Path::new("/data/poc/media").join(file);
+            assert_eq!(path(file), Some(expected), "{file:?}");
+        }
+        for file in [
+            "",
+            ".",
+            "..",
+            "/",
+            "../keep.mp3",
+            "/etc/passwd",
+            "a/b.mp3",
+            "a/../b.mp3",
+            "1.mp3/",
+        ] {
+            assert_eq!(path(file), None, "{file:?}");
+        }
     }
 
     #[test]

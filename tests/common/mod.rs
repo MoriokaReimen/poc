@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use poc::{Action, App, Config, Episode, Event, Library, Podcast, Worker};
+use poc::{Action, App, Config, Episode, Event, ItemState, Library, Podcast, Worker};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::{Buffer, CellWidth};
@@ -259,6 +259,36 @@ pub fn columns(tui: &Tui, row: u16, first: u16, last: u16) -> String {
     text
 }
 
+/// Checks rows 11 to 14, with a dialog in columns 11 to 70 over an empty part of the panel.
+#[track_caller]
+pub fn assert_dialog(tui: &Tui, title: &str, first_row: &str, keys: &str) {
+    let margin = " ".repeat(9);
+    let expected = [
+        panel_top(title, 60),
+        panel_row(first_row, 60),
+        panel_row(keys, 60),
+        format!("╰{}╯", "─".repeat(58)),
+    ]
+    .map(|row| format!("│{margin}{row}{margin}│"));
+    assert_eq!(tui.rows()[10..14], expected);
+}
+
+#[track_caller]
+pub fn assert_no_dialog(tui: &Tui) {
+    let side = format!("│{}│", " ".repeat(78));
+    assert_eq!(tui.rows()[10..14], [side.as_str(); 4]);
+}
+
+/// The names of the files in `dir`, sorted.
+pub fn file_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
 /// An episode with `id` as title too. `date` is `YYYY-MM-DD`, or empty for none.
 pub fn episode(id: &str, date: &str) -> Episode {
     Episode {
@@ -266,6 +296,7 @@ pub fn episode(id: &str, date: &str) -> Episode {
         title: id.to_owned(),
         published: (!date.is_empty()).then(|| format!("{date}T08:00:00Z").parse().unwrap()),
         audio_url: format!("https://audio.example/{id}.mp3"),
+        state: ItemState::default(),
     }
 }
 

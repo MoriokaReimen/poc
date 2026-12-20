@@ -4,10 +4,11 @@ use std::iter;
 
 use ratatui::Frame;
 use ratatui::buffer::CellWidth;
+use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect, Size};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph};
+use ratatui::widgets::{Block, BorderType, Clear, List, ListState, Padding, Paragraph};
 use unicode_normalization::UnicodeNormalization;
 
 /// The size of input and confirmation dialogs.
@@ -26,6 +27,13 @@ pub(crate) fn panel(title: &str, accent: Color) -> Block<'static> {
         .border_type(BorderType::Rounded)
         .title(Line::styled(title, accent))
         .padding(Padding::horizontal(1))
+}
+
+/// Returns a list of `rows` in a panel, with the selected row in reversed video.
+pub(crate) fn list(title: &str, rows: Vec<String>, accent: Color) -> List<'static> {
+    List::new(rows)
+        .block(panel(title, accent))
+        .highlight_style(Style::new().reversed())
 }
 
 /// Draws `text` in a dialog of `size` in the center of the screen, over what is already there.
@@ -66,11 +74,12 @@ fn width(text: &str) -> usize {
 ///
 /// A space replaces each control character, line break and character that changes the direction of
 /// the text after it. Terminals and ratatui disagree on the width of half-width katakana with a
-/// mark and of characters with U+FE0F, so the former become full-width and the latter is removed.
+/// mark and of characters with U+FE0F, so the former become full-width and the latter is removed,
+/// like soft hyphens.
 /// Combining marks are joined with their letter where Unicode has such a character.
 pub(crate) fn clean(text: &str) -> String {
     text.chars()
-        .filter(|c| *c != '\u{fe0f}')
+        .filter(|c| !matches!(c, '\u{fe0f}' | '\u{ad}'))
         .map(|c| match c {
             '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => ' ',
             // Each of them stands for one full-width character or combining mark.
@@ -95,6 +104,18 @@ pub(crate) fn cut(text: &str, max_width: usize) -> String {
     let span = Span::raw(text);
     let symbols = graphemes(&span);
     symbols[..count_fitting(symbols.iter(), free)].concat() + "…"
+}
+
+/// Returns the question that `question` makes of `title`, a text from outside POC.
+///
+/// When it is wider than `max_width` cells, only `title` is cut, so that the rest stays visible.
+pub(crate) fn fit_question(
+    question: impl Fn(&str) -> String,
+    title: &str,
+    max_width: usize,
+) -> String {
+    let free = max_width.saturating_sub(width(&question("")));
+    question(&cut(&clean(title), free))
 }
 
 /// Returns the longest end of `text` that fits in `max_width` cells, as an input dialog shows it.
@@ -137,6 +158,17 @@ pub(crate) fn list_row(marked: bool, title: &str, right: &str, row_width: usize)
     format!("{marker} {title}{gap}{right}")
 }
 
+/// Moves the selection of a list with `count` items when `code` is a key for that.
+pub(crate) fn move_selection(list: &mut ListState, count: usize, code: KeyCode) {
+    let selected = list.selected().unwrap_or(0);
+    let selected = match code {
+        KeyCode::Char('j') | KeyCode::Down => (selected + 1).min(count.saturating_sub(1)),
+        KeyCode::Char('k') | KeyCode::Up => selected.saturating_sub(1),
+        _ => return,
+    };
+    list.select(Some(selected));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +201,7 @@ mod tests {
             ("か\u{3099}", "が"),
             ("e\u{301}", "é"),
             ("🎙\u{fe0f} Talk", "🎙 Talk"),
+            ("Pod\u{ad}cast\u{ad}", "Podcast"),
             ("ＡＢＣ①", "ＡＢＣ①"),
             ("👨‍👩‍👧 🇯🇵 لا", "👨‍👩‍👧 🇯🇵 لا"),
             ("ﾞ", "\u{3099}"),

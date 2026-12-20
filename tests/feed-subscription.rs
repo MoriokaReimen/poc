@@ -5,15 +5,14 @@ mod common;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::path::Path;
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
 use common::{
     BACKSPACE, CTRL_C, ENTER, ESC, FakeWorker, HELP, HELP_JA, HELP_ZH_CN, MAIN, TempDir, Tui,
-    assert_help, assert_one_line, columns, episode, fixture, key, list_row, panel_row, panel_top,
-    podcast, press, stderr,
+    assert_dialog, assert_help, assert_no_dialog, assert_one_line, columns, episode, file_names,
+    fixture, key, list_row, panel_row, panel_top, podcast, press, stderr,
 };
 use poc::{
     Action, App, BackgroundWorker, Config, Event, Library, LoadError, Podcast, Screen, Signal,
@@ -103,29 +102,9 @@ fn with_gamma() -> (Tui, Library) {
     (tui, library)
 }
 
-/// Checks rows 11 to 14, with a dialog in columns 11 to 70 over an empty part of the panel.
-#[track_caller]
-fn assert_dialog(tui: &Tui, title: &str, first_row: &str, keys: &str) {
-    let margin = " ".repeat(9);
-    let expected = [
-        panel_top(title, 60),
-        panel_row(first_row, 60),
-        panel_row(keys, 60),
-        format!("╰{}╯", "─".repeat(58)),
-    ]
-    .map(|row| format!("│{margin}{row}{margin}│"));
-    assert_eq!(tui.rows()[10..14], expected);
-}
-
 #[track_caller]
 fn assert_input(tui: &Tui, input: &str) {
     assert_dialog(tui, "Add podcast", input, "Enter: OK  Esc: Cancel");
-}
-
-#[track_caller]
-fn assert_no_dialog(tui: &Tui) {
-    let side = format!("│{}│", " ".repeat(78));
-    assert_eq!(tui.rows()[10..14], [side.as_str(); 4]);
 }
 
 #[test]
@@ -592,7 +571,7 @@ fn c_2_other_keys_do_nothing_in_the_confirmation() {
 }
 
 #[test]
-fn fr_12_long_question_is_cut() {
+fn fr_12_only_the_title_in_a_long_question_is_cut() {
     let title = "0123456789".repeat(7);
     let library = Library {
         podcasts: vec![podcast(URL, &title, vec![episode("E", "")])],
@@ -600,7 +579,7 @@ fn fr_12_long_question_is_cut() {
     let mut tui = Tui::with_library(library);
     tui.send(key('x'));
     // 56 cells are free inside the dialog.
-    let question = format!("Remove \"{}…", &title[..47]);
+    let question = format!("Remove \"{}…\"?", &title[..45]);
     assert_dialog(&tui, "Remove podcast", &question, "y: Yes  n: No");
 }
 
@@ -656,16 +635,6 @@ fn start_and_finish(dir: &TempDir, actions: Vec<Action>) -> Vec<Event> {
     }
     worker.finish();
     events.try_iter().map(Result::unwrap).collect()
-}
-
-/// The names of the files in `dir`, sorted.
-fn file_names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
 }
 
 #[test]
