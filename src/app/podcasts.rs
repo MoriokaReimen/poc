@@ -3,13 +3,12 @@
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
-use ratatui::widgets::{List, ListState};
+use ratatui::widgets::ListState;
 
 use super::{App, Dialog};
 use crate::feed::feed_url;
 use crate::text::Texts;
-use crate::widgets::{PANEL_MARGIN, clean, cut, list_row, panel};
+use crate::widgets::{PANEL_MARGIN, clean, cut, fit_question, list, list_row, move_selection};
 use crate::{Action, LoadError, Podcast};
 
 impl App {
@@ -19,22 +18,41 @@ impl App {
     }
 
     /// Handles a key of the Podcasts tab while no dialog is open.
-    pub(super) fn handle_podcasts_key(&mut self, code: KeyCode) {
-        let episode_count = self
-            .selected_podcast()
-            .map(|podcast| podcast.episodes.len());
-        match (&mut self.episodes, code) {
-            (Some(_), KeyCode::Esc) => self.episodes = None,
-            (Some(episodes), _) => move_selection(episodes, episode_count.unwrap_or(0), code),
-            (None, KeyCode::Char('a')) => self.dialog = Some(Dialog::AddPodcast(String::new())),
-            (None, KeyCode::Char('x')) if episode_count.is_some() => {
-                self.dialog = Some(Dialog::RemovePodcast);
-            }
-            (None, KeyCode::Enter) if episode_count.is_some() => {
+    pub(super) fn handle_podcasts_key(&mut self, code: KeyCode) -> Vec<Action> {
+        if self.episodes.is_some() {
+            return self.handle_episodes_key(code);
+        }
+        let count = self.library.podcasts.len();
+        match code {
+            KeyCode::Char('a') => self.dialog = Some(Dialog::AddPodcast(String::new())),
+            KeyCode::Char('x') if count > 0 => self.dialog = Some(Dialog::RemovePodcast),
+            KeyCode::Enter if count > 0 => {
                 self.episodes = Some(ListState::default().with_selected(Some(0)));
             }
-            (None, _) => move_selection(&mut self.podcasts, self.library.podcasts.len(), code),
+            _ => move_selection(&mut self.podcasts, count, code),
         }
+        Vec::new()
+    }
+
+    /// Handles a key while the episode list is open.
+    fn handle_episodes_key(&mut self, code: KeyCode) -> Vec<Action> {
+        let count = self.selected_podcast().map_or(0, |p| p.episodes.len());
+        match (&mut self.episodes, code) {
+            (_, KeyCode::Esc) => self.episodes = None,
+            (_, KeyCode::Char('d')) => return self.request_selected_episode(),
+            (Some(episodes), _) => move_selection(episodes, count, code),
+            (None, _) => {}
+        }
+        Vec::new()
+    }
+
+    fn request_selected_episode(&mut self) -> Vec<Action> {
+        let selected = self.episodes.as_ref().and_then(ListState::selected);
+        let item = selected.and_then(|index| {
+            let podcast = self.selected_podcast()?;
+            Some(podcast.item(podcast.episodes.get(index)?).key)
+        });
+        item.map_or_else(Vec::new, |item| self.request_download(item))
     }
 
     /// Handles a key while the dialog for a feed URL is open.
@@ -104,22 +122,8 @@ impl App {
         vec![Action::SaveLibrary(self.library.clone())]
     }
 
-    /// Handles a key while the dialog that asks whether to remove a podcast is open.
-    pub(super) fn handle_confirmation_key(&mut self, code: KeyCode) -> Vec<Action> {
-        match code {
-            KeyCode::Char('y') => {
-                self.dialog = None;
-                self.remove_selected_podcast()
-            }
-            KeyCode::Char('n') | KeyCode::Esc => {
-                self.dialog = None;
-                Vec::new()
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    fn remove_selected_podcast(&mut self) -> Vec<Action> {
+    /// Removes the selected podcast with its downloads and files.
+    pub(super) fn remove_selected_podcast(&mut self) -> Vec<Action> {
         let podcasts = &mut self.library.podcasts;
         let selected = self.podcasts.selected();
         let Some(index) = selected.filter(|&index| index < podcasts.len()) else {
@@ -129,7 +133,25 @@ impl App {
         let last = podcasts.len().saturating_sub(1);
         self.podcasts.select(Some(index.min(last)));
         self.show(&(self.texts.removed)(&podcast.title));
-        vec![Action::SaveLibrary(self.library.clone())]
+        let items = podcast.episodes.iter().map(|e| podcast.item(e));
+        let mut actions: Vec<Action> = items.flat_map(|item| self.discard(&item)).collect();
+        actions.push(Action::SaveLibrary(self.library.clone()));
+        actions.extend(self.start_downloads());
+        actions
+    }
+
+    /// The question whether to remove the selected podcast, at most `max_width` cells wide.
+    pub(super) fn remove_question(&self, max_width: usize) -> String {
+        let Some(podcast) = self.selected_podcast() else {
+            return String::new();
+        };
+        let files = podcast.episodes.iter().filter(|e| e.state.file.is_some());
+        let count = files.count();
+        let question = |title: &str| match count {
+            0 => (self.texts.remove_question)(title),
+            count => (self.texts.remove_with_files_question)(title, count),
+        };
+        fit_question(question, &podcast.title, max_width)
     }
 
     /// Draws the open list. The library must not be empty.
@@ -142,7 +164,9 @@ impl App {
             Some(podcast) => {
                 let rows = podcast.episodes.iter().map(|episode| {
                     let date = episode.published.map(|time| time.date_naive().to_string());
-                    row(&episode.title, &date.unwrap_or_default())
+                    let state = self.state_text(&podcast.item(episode));
+                    let right: Vec<String> = state.into_iter().chain(date).collect();
+                    row(&episode.title, &right.join("  "))
                 });
                 (cut(&clean(&podcast.title), text_width), rows.collect())
             }
@@ -152,23 +176,10 @@ impl App {
                 (self.texts.podcasts.to_owned(), rows.collect())
             }
         };
-        let list = List::new(rows)
-            .block(panel(&title, self.theme.accent()))
-            .highlight_style(Style::new().reversed());
+        let list = list(&title, rows, self.theme.accent());
         let state = self.episodes.as_mut().unwrap_or(&mut self.podcasts);
         frame.render_stateful_widget(list, area, state);
     }
-}
-
-/// Moves the selection of a list with `count` items when `code` is a key for that.
-fn move_selection(list: &mut ListState, count: usize, code: KeyCode) {
-    let selected = list.selected().unwrap_or(0);
-    let selected = match code {
-        KeyCode::Char('j') | KeyCode::Down => (selected + 1).min(count.saturating_sub(1)),
-        KeyCode::Char('k') | KeyCode::Up => selected.saturating_sub(1),
-        _ => return,
-    };
-    list.select(Some(selected));
 }
 
 /// Returns why a feed cannot be loaded, in the language of `texts`.

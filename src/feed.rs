@@ -13,7 +13,7 @@ use feed_rs::parser::Builder;
 use ureq::Agent;
 use ureq::http::Uri;
 
-use crate::{Episode, Podcast};
+use crate::{Episode, ItemState, Podcast};
 
 /// The largest feed that is loaded, in bytes.
 const MAX_FEED_SIZE: u64 = 20_000_000;
@@ -93,6 +93,7 @@ fn episode(entry: Entry) -> Option<Episode> {
         published: published
             .and_then(|date| DateTime::from_timestamp_millis(date.timestamp().as_millisecond())),
         audio_url,
+        state: ItemState::default(),
     })
 }
 

@@ -1,5 +1,6 @@
 //! State, key handling and drawing of the app.
 
+mod downloads;
 mod help;
 mod podcasts;
 
@@ -11,8 +12,11 @@ use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::Style;
 use ratatui::widgets::{ListState, Paragraph, Tabs};
 
+use crate::queue::Queue;
 use crate::text::Texts;
-use crate::widgets::{DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, panel};
+use crate::widgets::{
+    DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, fit_question, panel,
+};
 use crate::{Action, Config, Event, Language, Library, Theme};
 
 const MIN_SIZE: Size = Size::new(80, 24);
@@ -20,6 +24,8 @@ const MIN_SIZE: Size = Size::new(80, 24);
 const TAB_COUNT: usize = 4;
 /// The index of the Podcasts tab.
 const PODCASTS: usize = 0;
+/// The index of the Downloads tab.
+const DOWNLOADS: usize = 3;
 
 /// The state of the app: the library, what is selected and open, and the terminal size.
 pub struct App {
@@ -32,6 +38,9 @@ pub struct App {
     podcasts: ListState,
     /// The selection in the episode list of the selected podcast, while that list is open.
     episodes: Option<ListState>,
+    /// The selection in the Downloads tab.
+    downloads: ListState,
+    queue: Queue,
     /// The size that was last drawn or reported by a resize.
     size: Size,
     theme: Theme,
@@ -45,6 +54,11 @@ enum Dialog {
     AddPodcast(String),
     /// Asks whether to remove the selected podcast.
     RemovePodcast,
+    /// Asks whether to delete `file`, the one of the item with this title.
+    DeleteFile {
+        title: String,
+        file: String,
+    },
 }
 
 impl App {
@@ -61,6 +75,8 @@ impl App {
             message: None,
             podcasts: ListState::default().with_selected(Some(0)),
             episodes: None,
+            downloads: ListState::default().with_selected(Some(0)),
+            queue: Queue::new(config.download.parallel),
             size,
             theme: config.theme,
             texts: config.language.texts(),
@@ -73,26 +89,69 @@ impl App {
     /// Returns [`ControlFlow::Break`] when the user quits or a signal arrives, and otherwise
     /// [`ControlFlow::Continue`]. Both hold the actions to start, in this order.
     pub fn handle_event(&mut self, event: Event) -> ControlFlow<Vec<Action>, Vec<Action>> {
-        let actions = match event {
-            Event::Terminal(TerminalEvent::Resize(width, height)) => {
+        match event {
+            Event::Terminal(event) => self.handle_terminal_event(&event),
+            Event::Signal(_) => ControlFlow::Break(Vec::new()),
+            event => ControlFlow::Continue(self.handle_result(event)),
+        }
+    }
+
+    fn handle_terminal_event(
+        &mut self,
+        event: &TerminalEvent,
+    ) -> ControlFlow<Vec<Action>, Vec<Action>> {
+        let actions = match *event {
+            TerminalEvent::Resize(width, height) => {
                 self.size = Size::new(width, height);
                 Vec::new()
             }
-            Event::Terminal(TerminalEvent::Key(key)) if key.is_press() => {
+            TerminalEvent::Key(key) if key.is_press() => {
                 if self.is_quit(&key) {
                     return ControlFlow::Break(Vec::new());
                 }
                 self.message = None;
                 self.handle_key(&key)
             }
-            Event::Terminal(_) => Vec::new(),
-            Event::Signal(_) => return ControlFlow::Break(Vec::new()),
+            _ => Vec::new(),
+        };
+        ControlFlow::Continue(actions)
+    }
+
+    /// Handles the result of background work, and keeps the selected item of the Downloads tab.
+    fn handle_result(&mut self, event: Event) -> Vec<Action> {
+        let selected = self.selected_download().map(|item| item.key);
+        let actions = self.apply_result(event);
+        if let Some(item) = selected.filter(|_| self.tab == DOWNLOADS) {
+            self.reselect_download(&item);
+        }
+        actions
+    }
+
+    fn apply_result(&mut self, event: Event) -> Vec<Action> {
+        match event {
             Event::FeedLoaded { url, result } => self.feed_loaded(&url, result),
             Event::SaveFailed(reason) => {
                 self.show_error(|texts| (texts.cannot_save_library)(&reason))
             }
-        };
-        ControlFlow::Continue(actions)
+            Event::DownloadProgress {
+                id,
+                received,
+                total,
+            } => {
+                self.queue.progress(id, received, total);
+                Vec::new()
+            }
+            Event::DownloadFinished { id, time, result } => {
+                self.download_finished(id, time, result)
+            }
+            Event::FileDeleted {
+                title,
+                file,
+                result,
+            } => self.file_deleted(&title, &file, result),
+            // `handle_event` handles these.
+            Event::Terminal(_) | Event::Signal(_) => Vec::new(),
+        }
     }
 
     fn is_quit(&self, key: &KeyEvent) -> bool {
@@ -117,21 +176,38 @@ impl App {
                 }
             }
             Some(Dialog::AddPodcast(_)) => return self.handle_input_key(key.code),
-            Some(Dialog::RemovePodcast) => return self.handle_confirmation_key(key.code),
-            None => self.handle_main_key(key.code),
+            Some(Dialog::RemovePodcast | Dialog::DeleteFile { .. }) => {
+                return self.handle_confirmation_key(key.code);
+            }
+            None => return self.handle_main_key(key.code),
         }
         Vec::new()
     }
 
+    /// Handles a key while a confirmation dialog is open.
+    fn handle_confirmation_key(&mut self, code: KeyCode) -> Vec<Action> {
+        if !matches!(code, KeyCode::Char('y' | 'n') | KeyCode::Esc) {
+            return Vec::new();
+        }
+        let dialog = self.dialog.take().filter(|_| code == KeyCode::Char('y'));
+        match dialog {
+            Some(Dialog::RemovePodcast) => self.remove_selected_podcast(),
+            Some(Dialog::DeleteFile { title, file }) => vec![Action::DeleteFile { title, file }],
+            _ => Vec::new(),
+        }
+    }
+
     /// Handles a key while no dialog is open.
-    fn handle_main_key(&mut self, code: KeyCode) {
+    fn handle_main_key(&mut self, code: KeyCode) -> Vec<Action> {
         match code {
             KeyCode::Char('?') => self.dialog = Some(Dialog::Help),
             KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
             KeyCode::Char(digit @ '1'..='4') => self.tab = usize::from(digit as u8 - b'1'),
-            _ if self.tab == PODCASTS => self.handle_podcasts_key(code),
+            _ if self.tab == PODCASTS => return self.handle_podcasts_key(code),
+            _ if self.tab == DOWNLOADS => return self.handle_downloads_key(code),
             _ => {}
         }
+        Vec::new()
     }
 
     /// Shows a message in the status line. It may hold text from outside.
@@ -190,6 +266,10 @@ impl App {
             self.draw_podcasts(frame, area);
             return;
         }
+        if self.tab == DOWNLOADS && !self.listed_downloads().is_empty() {
+            self.draw_downloads(frame, area);
+            return;
+        }
         let (title, text) = tabs(self.texts)[self.tab];
         let panel = panel(title, self.theme.accent());
         frame.render_widget(Paragraph::new(text).block(panel), area);
@@ -206,10 +286,14 @@ impl App {
                 (DIALOG_SIZE, texts.add_podcast, text)
             }
             Some(Dialog::RemovePodcast) => {
-                let title = self.selected_podcast().map_or("", |podcast| &podcast.title);
-                let question = cut(&clean(&(texts.remove_question)(title)), text_width);
+                let question = self.remove_question(text_width);
                 let text = format!("{question}\n{}", texts.confirm_keys);
                 (DIALOG_SIZE, texts.remove_podcast, text)
+            }
+            Some(Dialog::DeleteFile { title, .. }) => {
+                let question = fit_question(texts.delete_question, title, text_width);
+                let text = format!("{question}\n{}", texts.confirm_keys);
+                (DIALOG_SIZE, texts.delete_file, text)
             }
         };
         draw_dialog(frame, size, title, &text, self.theme.accent());

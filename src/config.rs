@@ -1,10 +1,12 @@
 //! The configuration file: its settings, its mistakes and its location.
 
 use std::ffi::OsString;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use ratatui::style::Color;
-use serde::Deserialize;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 
 use crate::app_directory;
 
@@ -18,6 +20,53 @@ pub struct Config {
     pub theme: Theme,
     /// The key `language`.
     pub language: Language,
+    /// The table `[download]`.
+    pub download: DownloadConfig,
+}
+
+/// The settings for downloads.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct DownloadConfig {
+    /// The key `parallel`: how many downloads run at once, from 1 to 10.
+    #[serde(deserialize_with = "parallel")]
+    pub parallel: usize,
+}
+
+impl Default for DownloadConfig {
+    fn default() -> Self {
+        Self { parallel: 3 }
+    }
+}
+
+/// Reads [`DownloadConfig::parallel`].
+fn parallel<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    whole_number(deserializer, "parallel", 1..=10)
+}
+
+/// Reads the whole number of the setting `key`, which must be in `range`.
+///
+/// # Errors
+/// Returns `<key> must be <start> to <end>` for a number outside `range`, and the error of
+/// `deserializer` for a value that is not a whole number.
+fn whole_number<'de, D, T>(
+    deserializer: D,
+    key: &str,
+    range: RangeInclusive<i64>,
+) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: TryFrom<i64>,
+{
+    let number = i64::deserialize(deserializer)?;
+    let allowed = range.contains(&number).then(|| T::try_from(number).ok());
+    allowed.flatten().ok_or_else(|| {
+        D::Error::custom(format_args!(
+            "{key} must be {} to {}",
+            range.start(),
+            range.end()
+        ))
+    })
 }
 
 /// The color theme, which sets only the accent color.
@@ -187,6 +236,81 @@ mod tests {
         // Later features extend the list of known keys that follows.
         let start = "unknown field `thme`, expected ";
         assert!(error.reason.starts_with(start), "{}", error.reason);
+    }
+
+    /// The value of `[download]` `parallel` in the file `text`.
+    fn parallel_downloads(text: &str) -> usize {
+        Config::parse(text).unwrap().download.parallel
+    }
+
+    #[test]
+    fn episode_download_default_is_3_parallel_downloads() {
+        for text in ["", "[download]", "[download]\r\n", "theme = \"light\"\n"] {
+            assert_eq!(parallel_downloads(text), 3, "{text:?}");
+        }
+        assert_eq!(Config::default().download.parallel, 3);
+    }
+
+    #[test]
+    fn episode_download_parallel_is_read_with_any_line_ending() {
+        assert_eq!(parallel_downloads("[download]\nparallel = 1"), 1);
+        assert_eq!(parallel_downloads("[download]\r\nparallel = 10\r\n"), 10);
+        assert_eq!(parallel_downloads("download.parallel = 5\n"), 5);
+    }
+
+    #[test]
+    fn episode_download_ac_12_parallel_out_of_range_is_a_mistake() {
+        for value in [
+            "0",
+            "11",
+            "-1",
+            "9223372036854775807",
+            "-9223372036854775808",
+        ] {
+            let reason = "parallel must be 1 to 10";
+            assert_mistake(&format!("[download]\nparallel = {value}"), 2, reason);
+            let text = format!("theme = \"dark\"\r\n\r\n[download]\r\nparallel = {value}\r\n");
+            assert_mistake(&text, 4, reason);
+        }
+    }
+
+    #[test]
+    fn episode_download_parallel_that_is_not_a_whole_number_is_a_mistake() {
+        // The messages belong to the parser.
+        for value in ["\"3\"", "2.5", "true", "[3]"] {
+            let error = Config::parse(&format!("[download]\nparallel = {value}")).unwrap_err();
+            assert_eq!(error.line, 2, "{value}");
+            assert_ne!(error.reason, "", "{value}");
+        }
+    }
+
+    #[test]
+    fn episode_download_unknown_key_in_the_table_is_a_mistake() {
+        let error = Config::parse("[download]\nparalel = 3\n").unwrap_err();
+        assert_eq!(error.line, 2);
+        let start = "unknown field `paralel`, expected ";
+        assert!(error.reason.starts_with(start), "{}", error.reason);
+    }
+
+    /// The check names the key and the range that it is given, so that other settings can use it.
+    #[test]
+    fn whole_number_names_its_key_and_range() {
+        #[derive(Debug, Deserialize)]
+        struct Table {
+            #[serde(deserialize_with = "days")]
+            days: u32,
+        }
+        fn days<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+            whole_number(deserializer, "days", 0..=3650)
+        }
+        let days = |value: i64| toml::from_str(&format!("days = {value}")).map(|t: Table| t.days);
+
+        assert_eq!(days(0), Ok(0));
+        assert_eq!(days(3650), Ok(3650));
+        for value in [-1, 3651] {
+            let error = days(value).unwrap_err();
+            assert_eq!(error.message(), "days must be 0 to 3650", "{value}");
+        }
     }
 
     /// The language of the file `text`.

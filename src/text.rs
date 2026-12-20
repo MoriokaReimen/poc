@@ -62,6 +62,25 @@ pub(crate) struct Texts {
     pub(crate) cannot_save_library: fn(&str) -> String,
     pub(crate) not_a_feed: &'static str,
     pub(crate) no_audio: &'static str,
+    pub(crate) queued: &'static str,
+    pub(crate) failed: &'static str,
+    pub(crate) downloaded: &'static str,
+    /// Takes a title.
+    pub(crate) download_finished: fn(&str) -> String,
+    /// Takes a title and a reason.
+    pub(crate) cannot_download: fn(&str, &str) -> String,
+    pub(crate) incomplete_file: &'static str,
+    /// Takes a title.
+    pub(crate) cancelled: fn(&str) -> String,
+    pub(crate) delete_file: &'static str,
+    /// Takes a title.
+    pub(crate) delete_question: fn(&str) -> String,
+    /// Takes a title.
+    pub(crate) deleted: fn(&str) -> String,
+    /// Takes a title and the number of downloaded files.
+    pub(crate) remove_with_files_question: fn(&str, usize) -> String,
+    /// Takes a title and a reason.
+    pub(crate) cannot_delete: fn(&str, &str) -> String,
     /// Takes the size of the terminal and the smallest supported size.
     pub(crate) too_small: fn(Size, Size) -> String,
 }
@@ -111,6 +130,18 @@ const EN: Texts = Texts {
     cannot_save_library: |reason| format!("Cannot save library: {reason}"),
     not_a_feed: "not an RSS or Atom feed",
     no_audio: "no audio episodes",
+    queued: "queued",
+    failed: "failed",
+    downloaded: "downloaded",
+    download_finished: |title| format!("Downloaded: {title}"),
+    cannot_download: |title, reason| format!("Cannot download {title}: {reason}"),
+    incomplete_file: "incomplete file",
+    cancelled: |title| format!("Cancelled: {title}"),
+    delete_file: "Delete file",
+    delete_question: |title| format!("Delete the file of \"{title}\"?"),
+    deleted: |title| format!("Deleted: {title}"),
+    remove_with_files_question: |title, count| format!("Remove \"{title}\" and its {count} files?"),
+    cannot_delete: |title, reason| format!("Cannot delete {title}: {reason}"),
     too_small: |size, min| format!("Terminal too small: {size} (need {min})"),
 };
 
@@ -159,6 +190,20 @@ const JA: Texts = Texts {
     cannot_save_library: |reason| format!("ライブラリを保存できません: {reason}"),
     not_a_feed: "RSS/Atomフィードではありません",
     no_audio: "音声のエピソードがありません",
+    queued: "待機中",
+    failed: "失敗",
+    downloaded: "保存済み",
+    download_finished: |title| format!("ダウンロードしました: {title}"),
+    cannot_download: |title, reason| format!("ダウンロードできません: {title}: {reason}"),
+    incomplete_file: "ファイルが不完全です",
+    cancelled: |title| format!("キャンセルしました: {title}"),
+    delete_file: "ファイルを削除",
+    delete_question: |title| format!("「{title}」のファイルを削除しますか?"),
+    deleted: |title| format!("ファイルを削除しました: {title}"),
+    remove_with_files_question: |title, count| {
+        format!("「{title}」と{count}個のファイルを削除しますか?")
+    },
+    cannot_delete: |title, reason| format!("削除できません: {title}: {reason}"),
     too_small: |size, min| format!("端末が小さすぎます: {size} ({min} が必要)"),
 };
 
@@ -207,6 +252,18 @@ const ZH_CN: Texts = Texts {
     cannot_save_library: |reason| format!("无法保存资料库: {reason}"),
     not_a_feed: "不是 RSS 或 Atom 订阅",
     no_audio: "没有音频节目",
+    queued: "排队中",
+    failed: "失败",
+    downloaded: "已下载",
+    download_finished: |title| format!("下载完成: {title}"),
+    cannot_download: |title, reason| format!("无法下载 {title}: {reason}"),
+    incomplete_file: "文件不完整",
+    cancelled: |title| format!("已取消: {title}"),
+    delete_file: "删除文件",
+    delete_question: |title| format!("删除“{title}”的文件?"),
+    deleted: |title| format!("文件已删除: {title}"),
+    remove_with_files_question: |title, count| format!("删除“{title}”和它的 {count} 个文件?"),
+    cannot_delete: |title, reason| format!("无法删除 {title}: {reason}"),
     too_small: |size, min| format!("终端太小: {size} (需要 {min})"),
 };
 

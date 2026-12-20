@@ -1,0 +1,223 @@
+//! Downloads: the Downloads tab, and requesting, cancelling and deleting downloads.
+
+use chrono::{DateTime, Utc};
+use ratatui::Frame;
+use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::Rect;
+
+use super::{App, Dialog};
+use crate::library::Item;
+use crate::queue::{Download, DownloadState, progress_text, size_text};
+use crate::text::Texts;
+use crate::widgets::{PANEL_MARGIN, clean, list, list_row, move_selection};
+use crate::{Action, DownloadError, DownloadedFile, ItemKey};
+
+impl App {
+    /// The items of the Downloads tab, in the order of their rows.
+    pub(super) fn listed_downloads(&self) -> Vec<Item<'_>> {
+        let unfinished = self.queue.listed().into_iter();
+        unfinished
+            .filter_map(|download| self.library.item(&download.item))
+            .chain(self.library.downloaded())
+            .collect()
+    }
+
+    /// The item that is selected in the Downloads tab.
+    pub(super) fn selected_download(&self) -> Option<Item<'_>> {
+        let selected = self.downloads.selected()?;
+        self.listed_downloads().into_iter().nth(selected)
+    }
+
+    /// Selects `item` again after its row may have moved. If it is gone, the row stays selected.
+    ///
+    /// So `x` never cancels another download because one has just finished.
+    pub(super) fn reselect_download(&mut self, item: &ItemKey) {
+        let listed = self.listed_downloads();
+        if let Some(index) = listed.iter().position(|listed| listed.key == *item) {
+            self.downloads.select(Some(index));
+        }
+    }
+
+    /// Handles a key of the Downloads tab while no dialog is open.
+    pub(super) fn handle_downloads_key(&mut self, code: KeyCode) -> Vec<Action> {
+        match code {
+            KeyCode::Char('d') => {
+                let item = self.selected_download().map(|item| item.key);
+                item.map_or_else(Vec::new, |item| self.request_download(item))
+            }
+            KeyCode::Char('x') => self.remove_selected_download(),
+            _ => {
+                let count = self.listed_downloads().len();
+                move_selection(&mut self.downloads, count, code);
+                Vec::new()
+            }
+        }
+    }
+
+    /// Cancels or forgets the selected download, or asks whether to delete the selected file.
+    fn remove_selected_download(&mut self) -> Vec<Action> {
+        let Some(item) = self.selected_download() else {
+            return Vec::new();
+        };
+        let (key, title) = (item.key, item.title.to_owned());
+        if let Some(file) = item.state.file.clone() {
+            self.dialog = Some(Dialog::DeleteFile { title, file });
+            return Vec::new();
+        }
+        let mut actions: Vec<Action> = self.cancel_download(&key).into_iter().collect();
+        self.show(&(self.texts.cancelled)(&title));
+        actions.extend(self.start_downloads());
+        actions
+    }
+
+    /// Takes the download of `item` out of the queue, and returns the action that stops it if it
+    /// runs.
+    fn cancel_download(&mut self, item: &ItemKey) -> Option<Action> {
+        let download = self.queue.remove(item)?;
+        matches!(download.state, DownloadState::Running { .. })
+            .then_some(Action::CancelDownload(download.id))
+    }
+
+    /// Returns the actions that stop the download of `item` and delete its file.
+    pub(super) fn discard(&mut self, item: &Item) -> Vec<Action> {
+        let delete = item.state.file.clone().map(|file| Action::DeleteFile {
+            title: item.title.to_owned(),
+            file,
+        });
+        self.cancel_download(&item.key)
+            .into_iter()
+            .chain(delete)
+            .collect()
+    }
+
+    /// Adds a download of `item` unless it is downloaded, queued or running.
+    pub(super) fn request_download(&mut self, item: ItemKey) -> Vec<Action> {
+        let found = self.library.item(&item);
+        if found.is_none_or(|item| item.state.file.is_some()) {
+            return Vec::new();
+        }
+        self.queue.request(item);
+        self.start_downloads()
+    }
+
+    /// Starts as many queued downloads as may run now.
+    pub(super) fn start_downloads(&mut self) -> Vec<Action> {
+        let started = self.queue.start_next().into_iter();
+        started
+            .filter_map(|Download { id, item, .. }| {
+                let url = self.library.item(&item)?.url.to_owned();
+                Some(Action::Download { id, url })
+            })
+            .collect()
+    }
+
+    /// Handles the end of the download `id` at `time`.
+    pub(super) fn download_finished(
+        &mut self,
+        id: u64,
+        time: DateTime<Utc>,
+        result: Result<DownloadedFile, DownloadError>,
+    ) -> Vec<Action> {
+        let mut actions = match result {
+            Ok(file) => self.file_downloaded(id, time, file),
+            Err(error) => {
+                let Some(item) = self.queue.fail(id) else {
+                    return Vec::new();
+                };
+                let title = self.title(&item);
+                self.show_error(|texts| (texts.cannot_download)(&title, &reason(texts, &error)))
+            }
+        };
+        actions.extend(self.start_downloads());
+        actions
+    }
+
+    fn file_downloaded(
+        &mut self,
+        id: u64,
+        time: DateTime<Utc>,
+        file: DownloadedFile,
+    ) -> Vec<Action> {
+        let item = self.queue.finish(id);
+        let Some(state) = item.as_ref().and_then(|item| self.library.state_mut(item)) else {
+            // It was cancelled too late. No item belongs to the file, so its name is the title.
+            return vec![Action::DeleteFile {
+                title: file.name.clone(),
+                file: file.name,
+            }];
+        };
+        state.file = Some(file.name);
+        state.size = Some(file.size);
+        state.downloaded_at = Some(time);
+        let title = item.map_or_else(String::new, |item| self.title(&item));
+        self.show(&(self.texts.download_finished)(&title));
+        vec![Action::SaveLibrary(self.library.clone())]
+    }
+
+    fn title(&self, item: &ItemKey) -> String {
+        let item = self.library.item(item);
+        item.map_or_else(String::new, |item| item.title.to_owned())
+    }
+
+    /// Handles the end of the deletion of `file`.
+    pub(super) fn file_deleted(
+        &mut self,
+        title: &str,
+        file: &str,
+        result: Result<(), String>,
+    ) -> Vec<Action> {
+        if let Err(reason) = result {
+            return self.show_error(|texts| (texts.cannot_delete)(title, &reason));
+        }
+        let mut states = self.library.states_mut();
+        // There is none after its podcast was removed.
+        let Some(state) = states.find(|state| state.file.as_deref() == Some(file)) else {
+            return Vec::new();
+        };
+        state.forget_file();
+        drop(states);
+        self.show(&(self.texts.deleted)(title));
+        vec![Action::SaveLibrary(self.library.clone())]
+    }
+
+    /// The state of `item` as an episode row shows it, or `None` when there is nothing to show.
+    pub(super) fn state_text(&self, item: &Item) -> Option<String> {
+        let texts = self.texts;
+        match self.queue.state(&item.key) {
+            Some(DownloadState::Queued) => Some(texts.queued.to_owned()),
+            Some(DownloadState::Running { received, total }) => {
+                Some(progress_text(received, total))
+            }
+            Some(DownloadState::Failed) => Some(texts.failed.to_owned()),
+            None => item
+                .state
+                .file
+                .as_ref()
+                .map(|_| texts.downloaded.to_owned()),
+        }
+    }
+
+    /// Draws the Downloads tab. There must be a download.
+    pub(super) fn draw_downloads(&mut self, frame: &mut Frame, area: Rect) {
+        let text_width = usize::from(area.width - PANEL_MARGIN);
+        let rows = self.listed_downloads().into_iter().map(|item| {
+            let right = match item.state.file {
+                Some(_) => Some(size_text(item.state.size.unwrap_or(0))),
+                None => self.state_text(&item),
+            };
+            let right = right.unwrap_or_default();
+            list_row(false, &clean(item.title), &right, text_width)
+        });
+        let list = list(self.texts.downloads, rows.collect(), self.theme.accent());
+        frame.render_stateful_widget(list, area, &mut self.downloads);
+    }
+}
+
+/// Returns why a file cannot be downloaded, in the language of `texts`.
+fn reason(texts: &Texts, error: &DownloadError) -> String {
+    match error {
+        DownloadError::Status(status) => format!("HTTP {status}"),
+        DownloadError::Incomplete => texts.incomplete_file.to_owned(),
+        DownloadError::Other(message) => message.clone(),
+    }
+}
