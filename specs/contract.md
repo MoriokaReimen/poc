@@ -3,7 +3,7 @@ type: Contract
 title: App-wide contract
 description: Keys, screen layout, messages, files and exit codes that every feature follows.
 status: stable
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T11:31:32Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T12:20:52Z" }
 ---
 
 # App-wide contract
@@ -69,7 +69,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 - C-14: The status line starts at column 2. It shows the key hints, or a message in their place. A message stays until the next key press or the next message.
 - C-15: An error message has the form `<what failed>: <reason>`.
 
-- C-26: Text from outside POC (feeds, `yt-dlp`, servers, file names) is shown with every control character and line break replaced by a space.
+- C-26: Text from outside POC (feeds, `yt-dlp`, servers, file names) is shown with every control character and line break replaced by a space. Characters that terminals measure differently are shown in their normal form: half-width katakana as full-width katakana (`ﾗｼﾞｵ` as `ラジオ`), combined marks joined with their letter where Unicode has such a character, and emoji without the variation selector U+FE0F. The characters U+202A to U+202E and U+2066 to U+2069, which change the text direction, also become spaces. The stored text is not changed.
 - C-27: Every error message in the status line is also added to the log file as one line: the UTC time as `YYYY-MM-DDTHH:MM:SSZ`, a space and the English message. At startup a log file larger than 1 MB is emptied. A log that cannot be written is ignored.
 
 ## Background work
