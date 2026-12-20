@@ -16,5 +16,19 @@
     "rust-analyzer-lsp@claude-plugins-official": true,
     "ponytail@ponytail": true,
     "okf@open-knowledge-format": true
+  },
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      }
+    },
+    "open-knowledge-format": {
+      "source": {
+        "source": "github",
+        "repo": "open-knowledge-format/open-knowledge-format"
+      }
+    }
   }
 }
