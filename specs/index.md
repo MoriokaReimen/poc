@@ -13,3 +13,5 @@ description: Requirements for Podcast on Console features and the app-wide contr
 ## Features
 
 * [App shell](app-shell/requirement.md) - Start the app, switch between four empty tabs, show help and quit cleanly.
+* [Signal exit](signal-exit/requirement.md) - Restore the terminal when POC is stopped by a signal such as kill.
+* [Configuration file](config-file/requirement.md) - Read config.toml at startup, report mistakes in it, and choose a dark or light theme.

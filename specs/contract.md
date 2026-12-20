@@ -3,7 +3,7 @@ type: Contract
 title: App-wide contract
 description: Keys, screen layout, messages, files and exit codes that every feature follows.
 status: stable
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T11:02:25Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T11:19:24Z" }
 ---
 
 # App-wide contract
@@ -55,7 +55,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 - C-7: Panels and dialogs have a border with rounded corners (`╭ ╮ ╰ ╯`). One empty column separates the border from the text inside it, so panel text starts at column 3.
 - C-8: The smallest supported terminal is 80x24. In a smaller one, the only text on the screen is `Terminal too small: <W>x<H> (need 80x24)`, starting at row 1, column 1 and cut off at the right edge. Only `q` and `Ctrl+C` work there.
 - C-9: Resizing redraws the screen for the new size. The selected tab, the selection and an open dialog are kept.
-- C-10: The accent color is cyan. It is used for panel and dialog titles. The selected tab and the selected list item are shown in reversed video, so that color is never the only sign.
+- C-10: The accent color is cyan in the dark theme and blue in the light theme. It is used for panel and dialog titles. The selected tab and the selected list item are shown in reversed video, so that color is never the only sign.
 
 ## Text and messages
 
@@ -93,6 +93,9 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 | 0 | The user quit |
 | 1 | Startup or runtime error |
 | 2 | Wrong command-line arguments |
+| 129 | Stopped by the signal SIGHUP (the terminal was closed) |
+| 130 | Stopped by the signal SIGINT (`kill -INT`; the key `Ctrl+C` gives 0) |
+| 143 | Stopped by the signal SIGTERM (`kill`) |
 
 - C-22: An error that ends the program writes one line to stderr: `poc: <message>`. Stdout stays empty.
-- C-23: On every exit, including an error or a panic, POC first restores the terminal (normal mode, main screen, visible cursor) and only then writes to stderr. It writes nothing to stdout or stderr while the TUI (text user interface) is active. A panic keeps Rust's own message and exit code 101.
+- C-23: On every exit, including an error, a panic, SIGHUP, SIGINT or SIGTERM, POC first restores the terminal (normal mode, main screen, visible cursor) and only then writes to stderr. It writes nothing to stdout or stderr while the TUI (text user interface) is active. A panic keeps Rust's own message and exit code 101. A signal writes nothing to stderr. SIGKILL (`kill -9`) cannot be handled, so the terminal stays as it is.
