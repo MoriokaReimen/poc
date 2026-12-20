@@ -17,13 +17,17 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 | Key | Action | Owner |
 |---|---|---|
 | `1`, `2`, `3`, `4` | Go to that tab | `app-shell` |
+| `5` | Go to the About tab | `about-tab` |
 | `Tab` | Go to the next tab; from the last tab, go to the first | `app-shell` |
+| `Shift+Tab` | Go to the previous tab; from the first tab, go to the last | `easy-controls` |
 | `?` | Open or close help | `app-shell` |
 | `Esc` | Close the dialog, or go back one level | `app-shell` |
 | `q` | Quit | `app-shell` |
 | `Ctrl+C` | Quit | `app-shell` |
 | `j` or `Down`, `k` or `Up` | Move the selection down, up | `feed-subscription` |
 | `Enter` | Open the selected item | `feed-subscription` |
+| `PageDown`, `PageUp` | Move the selection by one page | `easy-controls` |
+| `Home`, `End` | Select the first, the last item | `easy-controls` |
 | `a` | Add a feed, list or YouTube URL, depending on the tab | `feed-subscription`, `my-list`, `youtube-music-download` |
 | `x` | Remove the selected item, after confirmation | `feed-subscription`, `my-list`, `youtube-music-download` |
 | `d` | Download the selected item | `episode-download` |
@@ -31,6 +35,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 | `Space` | Pause or resume | `audio-playback` |
 | `h` or `Left`, `l` or `Right` | Seek back 10 s, forward 30 s | `audio-playback` |
 | `-`, `+` | Volume down, up | `audio-playback` |
+| `m` | Mute or unmute | `volume-control` |
 | `<`, `>` | Speed down, up (0.5x to 2.0x) | `audio-playback` |
 | `p` | Add the selected item to a my list | `my-list` |
 | `J`, `K` | Move an item down, up inside a my list | `my-list` |
@@ -56,7 +61,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 - C-7: Panels and dialogs have a border with rounded corners (`╭ ╮ ╰ ╯`). One empty column separates the border from the text inside it, so panel text starts at column 3.
 - C-8: The smallest supported terminal is 80x24. In a smaller one, the only text on the screen is `Terminal too small: <W>x<H> (need 80x24)`, starting at row 1, column 1 and cut off at the right edge. Only `q` and `Ctrl+C` work there.
 - C-9: Resizing redraws the screen for the new size. The selected tab, the selection and an open dialog are kept.
-- C-10: The accent color is cyan in the dark theme and blue in the light theme. It is used for panel and dialog titles. The selected tab and the selected list item are shown in reversed video, so that color is never the only sign.
+- C-10: In the `scifi` theme, `scifi-theme` sets the colors and the border characters instead of the rounded corners of C-7 and the colors of this rule; the reversed video stays. The accent color is cyan in the dark theme and blue in the light theme. It is used for panel and dialog titles. The selected tab and the selected list item are shown in reversed video, so that color is never the only sign.
 
 - C-24: A list row has three parts: a marker at column 3 (`•` or a space), the title from column 5, and an optional right-hand text that ends at column `W`-2. At least two spaces separate the title from the right-hand text; a longer title is cut as in C-12. The reversed video of the selected row covers columns 3 to `W`-2.
 - C-25: Input and confirmation dialogs are 60 columns wide and 4 rows high, and centered on the screen. Their first row holds the input or the question, the second row the keys. An input that is wider than the dialog shows its end. When a question is too wide, only the title or name in it is cut, as in C-12, so that the rest of the question stays visible. `Backspace` deletes the last character.

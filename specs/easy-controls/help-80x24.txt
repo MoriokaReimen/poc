@@ -1,0 +1,24 @@
+ 1 Podcasts │ 2 My Lists │ 3 YouTube Music │ 4 Downloads
+╭ Podcasts ────╭ Help ──────────────────────────────────────────╮──────────────╮
+│ No podcasts y│ 1-4     Go to tab                              │              │
+│              │ Tab     Next tab                               │              │
+│ Press a to ad│ j/k     Move down/up                           │              │
+│              │ Enter   Open or play                           │              │
+│              │ Esc     Close or go back                       │              │
+│              │ a       Add                                    │              │
+│              │ x       Remove                                 │              │
+│              │ d       Download                               │              │
+│              │ Space   Pause or resume                        │              │
+│              │ h/l     Back 10 s/forward 30 s                 │              │
+│              │ -/+ m   Volume, mute                           │              │
+│              │ </>     Speed                                  │              │
+│              │ p       Add to a list                          │              │
+│              │ J/K     Move item down/up                      │              │
+│              │ e       Rename list                            │              │
+│              │ r       Check for updates                      │              │
+│              │ ?       Open or close help                     │              │
+╰──────────────│ q       Quit                                   │──────────────╯
+╭ Player ──────│ Ctrl+C  Quit                                   │──────────────╮
+│ Nothing is pl╰────────────────────────────────────────────────╯              │
+╰ ▮▮▮▮▮▮▮▮▮▮ ──────────────────────────────────────────────────────────────────╯
+ ? Help  q Quit  a Add

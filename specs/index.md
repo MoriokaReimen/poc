@@ -23,3 +23,8 @@ description: Requirements for Podcast on Console features and the app-wide contr
 * [Feed update check](feed-update-check/requirement.md) - Look for new episodes at startup, at a fixed interval and by key.
 * [YouTube Music download](youtube-music-download/requirement.md) - Download tracks and playlists from a YouTube Music URL with yt-dlp.
 * [Auto-delete](auto-delete/requirement.md) - Delete played files after some days and keep the downloads under a size limit.
+* [Sci-fi theme and icons](scifi-theme/requirement.md) - Add a sci-fi theme that becomes the default, and plain Unicode icons for new, downloading and downloaded items.
+* [Volume control](volume-control/requirement.md) - Show the volume as a bar, mute with m, and keep volume and speed after a restart.
+* [Easy controls](easy-controls/requirement.md) - Show the keys of the current view, explain empty tabs, add page keys and mouse support.
+* [Charts](charts/requirement.md) - Show a live sound meter in the player, and download speed, download progress and storage use as charts.
+* [About tab](about-tab/requirement.md) - Add a fifth tab with the version, file locations, yt-dlp status, a library summary and a chart of listening time.
