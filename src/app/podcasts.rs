@@ -26,14 +26,14 @@ impl App {
         if self.episodes.is_some() {
             return self.handle_episodes_key(code);
         }
-        let count = self.library.podcasts.len();
+        let (count, page) = (self.library.podcasts.len(), self.page());
         match code {
             KeyCode::Char('a') => self.dialog = Some(Dialog::Input(Input::Podcast, String::new())),
             KeyCode::Char('x') if count > 0 => self.dialog = Some(Dialog::RemovePodcast),
             KeyCode::Enter if count > 0 => {
                 self.episodes = Some(ListState::default().with_selected(Some(0)));
             }
-            _ => move_selection(&mut self.podcasts, count, code),
+            _ => move_selection(&mut self.podcasts, count, page, code),
         }
         Vec::new()
     }
@@ -41,6 +41,7 @@ impl App {
     /// Handles a key while the episode list is open.
     fn handle_episodes_key(&mut self, code: KeyCode) -> Vec<Action> {
         let count = self.selected_podcast().map_or(0, |p| p.episodes.len());
+        let page = self.page();
         match (&mut self.episodes, code) {
             (_, KeyCode::Esc) => {
                 self.episodes = None;
@@ -50,7 +51,7 @@ impl App {
                 let item = self.selected_episode();
                 return item.map_or_else(Vec::new, |item| self.handle_item_key(code, item, None));
             }
-            (Some(episodes), _) => move_selection(episodes, count, code),
+            (Some(episodes), _) => move_selection(episodes, count, page, code),
             (None, _) => {}
         }
         Vec::new()

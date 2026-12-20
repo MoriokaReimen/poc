@@ -17,7 +17,10 @@ use poc::{
 
 const ALPHA: &str = "https://a.example/feed";
 const BETA: &str = "https://b.example/feed";
-const HINTS: &str = " ? Help  q Quit";
+/// The hints of the Podcasts tab with podcasts (easy-controls FR-2).
+const HINTS: &str = " ? Help  q Quit  Enter Open or play  a Add  x Remove  r Check for updates";
+/// The hints of the Podcasts tab without podcasts.
+const EMPTY_HINTS: &str = " ? Help  q Quit  a Add";
 const CHECKING: &str = " Checking for updates";
 
 /// No check starts by itself.
@@ -254,7 +257,7 @@ fn fr_2_without_podcasts_nothing_happens() {
     poc.tick(60);
     assert_eq!(poc.ids, [0; 0]);
     assert_eq!(poc.saves, 0);
-    poc.assert_status(HINTS);
+    poc.assert_status(EMPTY_HINTS);
 }
 
 /// `my-list` FR-17 keeps episodes of removed podcasts. Their feeds are not checked.

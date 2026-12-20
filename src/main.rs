@@ -29,6 +29,10 @@ use signal_hook::iterator::Signals;
 
 /// How long an error waits for the signal that may explain it.
 const SIGNAL_WAIT: Duration = Duration::from_millis(100);
+/// Turns on mouse reporting: presses and releases (no moves), in the SGR format (easy-controls FR-9).
+const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+/// Turns mouse reporting off again.
+const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1000l";
 /// The time between two [`Event::Tick`]s.
 const TICK_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -47,8 +51,11 @@ impl Screen for RealScreen {
     }
 
     fn restore(&mut self) -> io::Result<()> {
-        // `try_restore` leaves the cursor hidden. `and` evaluates its argument, so both always run.
-        self.terminal.show_cursor().and(ratatui::try_restore())
+        // `try_restore` leaves the cursor hidden. `and` evaluates its argument, so all always run.
+        let mouse = write_terminal(MOUSE_OFF);
+        mouse
+            .and(self.terminal.show_cursor())
+            .and(ratatui::try_restore())
     }
 }
 
@@ -129,6 +136,7 @@ fn run_in_terminal(
         }
         Err(error) => {
             // The setup may have failed halfway; its own error is the one to report.
+            let _ = write_terminal(MOUSE_OFF);
             let _ = ratatui::try_restore();
             match signal_soon(events) {
                 Some(signal) => ExitCode::from(signal.exit_code()),
@@ -250,6 +258,7 @@ fn start_terminal() -> io::Result<(DefaultTerminal, Size)> {
     let default_hook = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         let _ = execute!(stdout(), Show);
+        let _ = write_terminal(MOUSE_OFF);
         default_hook(info);
         stop_every_yt_dlp();
         // A panic on a background thread would leave the app running on the restored terminal.
@@ -263,8 +272,16 @@ fn start_terminal() -> io::Result<(DefaultTerminal, Size)> {
             hook(info);
         }
     }));
+    write_terminal(MOUSE_ON)?;
     let size = terminal.size()?;
     Ok((terminal, size))
+}
+
+/// Writes the control sequence `sequence` to the terminal at once.
+fn write_terminal(sequence: &[u8]) -> io::Result<()> {
+    let mut stdout = stdout();
+    stdout.write_all(sequence)?;
+    stdout.flush()
 }
 
 /// Writes `poc: <message>` to stderr and returns `code`.

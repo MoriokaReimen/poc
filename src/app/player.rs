@@ -4,15 +4,16 @@ use chrono::{DateTime, Utc};
 use ratatui::crossterm::event::KeyCode;
 
 use super::App;
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use crate::text::Texts;
 use crate::theme::Part;
-use crate::widgets::{clean, spread};
+use crate::widgets::{clean, spread, width as width_of};
 use crate::{Action, Event, ItemKey, PlayError, PlaybackCommand, PlayerSettings};
 
 /// The cells of the bar that shows the position.
-const BAR_WIDTH: u64 = 20;
+const BAR_WIDTH: u16 = 20;
 
 /// What plays, and how.
 pub(super) struct Player {
@@ -349,21 +350,35 @@ impl App {
         actions
     }
 
-    /// [`App::player_text`] with the played part of the bar in the color of the theme.
-    pub(super) fn player_line(&self, width: usize) -> Line<'static> {
+    /// [`App::player_text`] with the played part of the bar in the color of the theme, and the
+    /// cells before the progress bar while an item is loaded.
+    pub(super) fn player_line(&self, width: usize) -> (Line<'static>, Option<u16>) {
         let text = self.player_text(width);
         let Some(loaded) = &self.player.loaded else {
-            return text.into();
+            return (text.into(), None);
         };
         let bar = bar(loaded.position, loaded.length);
         // The bar starts the right-hand text, so it is the last one in the row.
         let Some(start) = text.rfind(&bar) else {
-            return text.into();
+            return (text.into(), None);
         };
         let (left, right) = text.split_at(start);
         let (played, rest) = right.split_at(bar.trim_end_matches('─').len());
         let played = Span::styled(played.to_owned(), self.theme.style(Part::Played));
-        Line::from(vec![left.to_owned().into(), played, rest.to_owned().into()])
+        let offset = u16::try_from(width_of(left)).ok();
+        let line = Line::from(vec![left.to_owned().into(), played, rest.to_owned().into()]);
+        (line, offset)
+    }
+
+    /// Seeks to the share of the length that the cell at `column` of the progress bar stands for
+    /// (easy-controls FR-13). Does nothing with an unknown length.
+    pub(super) fn click_bar(&mut self, column: u16) -> Vec<Action> {
+        let cell = u64::from(column.saturating_sub(self.hits.bar.x));
+        let length = self.player.loaded.as_ref().and_then(|loaded| loaded.length);
+        match bar_seek(cell, length) {
+            Some(position) => self.seek(|_| position),
+            None => Vec::new(),
+        }
     }
 
     /// The volume bar in the bottom border of the player panel, with a space before and after it
@@ -432,6 +447,22 @@ fn bar(position: u64, length: Option<u64>) -> String {
         .collect()
 }
 
+/// The area of the progress bar in the text area `inside` of the player panel, when it starts
+/// `offset` cells into it.
+pub(super) fn bar_area(inside: Rect, offset: u16) -> Rect {
+    let bar = Rect::new(inside.x.saturating_add(offset), inside.y, BAR_WIDTH, 1);
+    bar.intersection(inside)
+}
+
+/// Returns the position in seconds that a click on the cell `cell` of the progress bar seeks to
+/// (easy-controls FR-13): `cell / 20` of `length`, with the cells counted from 0 at the left and
+/// the result rounded down. Returns `None` when the length is unknown.
+fn bar_seek(cell: u64, length: Option<u64>) -> Option<u64> {
+    let seconds = u128::from(length?) * u128::from(cell) / u128::from(BAR_WIDTH);
+    // At most `length`, because `cell` is below `BAR_WIDTH`.
+    u64::try_from(seconds).ok()
+}
+
 /// Returns the volume bar of the player panel (volume-control FR-4): 10 cells, `▮` for every
 /// full 10 % of `volume` and `▯` for the rest. While `muted`, all cells are `▯`.
 fn volume_bar(volume: u8, muted: bool) -> String {
@@ -442,6 +473,35 @@ fn volume_bar(volume: u8, muted: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn easy_controls_fr_13_click_seeks_to_the_share_of_its_cell() {
+        for (cell, length, expected) in [
+            (5, 2700, 675),
+            (0, 2700, 0),
+            (1, 2700, 135),
+            (19, 2700, 2565),
+            // 945.35 and 0.95 seconds, rounded down.
+            (7, 2701, 945),
+            (19, 1, 0),
+            (10, 1, 0),
+            (10, 2, 1),
+            (19, u64::MAX, u64::MAX / 20 * 19 + 15 * 19 / 20),
+        ] {
+            assert_eq!(
+                bar_seek(cell, Some(length)),
+                Some(expected),
+                "{cell}/{length}"
+            );
+        }
+    }
+
+    #[test]
+    fn easy_controls_fr_13_click_does_nothing_without_a_length() {
+        for cell in [0, 5, 19] {
+            assert_eq!(bar_seek(cell, None), None, "{cell}");
+        }
+    }
 
     #[test]
     fn volume_control_fr_4_bar_has_a_full_cell_per_full_10_percent() {

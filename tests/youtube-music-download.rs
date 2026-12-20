@@ -23,7 +23,8 @@ use ratatui::layout::Size;
 
 const FEED: &str = "https://a.example/feed";
 const TIME: &str = "2026-12-20T10:00:00Z";
-const HINTS: &str = "? Help  q Quit";
+/// The hints of the YouTube Music tab without tracks (easy-controls FR-2), without the first space.
+const HINTS: &str = "? Help  q Quit  a Add";
 const INPUT_KEYS: &str = "Enter: OK  Esc: Cancel";
 const CONFIRM_KEYS: &str = "y: Yes  n: No";
 const ADD: &str = "Add YouTube Music URL";

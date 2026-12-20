@@ -32,7 +32,8 @@ const ATOM: &str = include_str!(concat!(
 ));
 
 const URL: &str = "https://c.example/rss";
-const HINTS: &str = " ? Help  q Quit";
+/// The hints of the Podcasts tab without podcasts (easy-controls FR-2).
+const HINTS: &str = " ? Help  q Quit  a Add";
 
 /// Longer than any request on 127.0.0.1 takes.
 const TIMEOUT: Duration = Duration::from_secs(30);

@@ -33,7 +33,10 @@ impl App {
             (KeyCode::Enter | KeyCode::Char('d' | 'p'), Some(item)) => {
                 return self.handle_item_key(code, item, None);
             }
-            _ => move_selection(&mut self.tracks, self.library.tracks.len(), code),
+            _ => {
+                let page = self.page();
+                move_selection(&mut self.tracks, self.library.tracks.len(), page, code);
+            }
         }
         Vec::new()
     }

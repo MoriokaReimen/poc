@@ -19,8 +19,18 @@ pub(crate) struct Texts {
     pub(crate) no_downloads: &'static str,
     pub(crate) player: &'static str,
     pub(crate) nothing_is_playing: &'static str,
-    /// The whole status line, with the space at its start.
+    /// The start of the status line, with the space at its start; the hints of the view follow.
     pub(crate) key_hints: &'static str,
+    /// Below [`Texts::no_podcasts`]: what to do first.
+    pub(crate) podcasts_guide: &'static str,
+    /// Below [`Texts::no_lists`]: what to do first.
+    pub(crate) lists_guide: &'static str,
+    /// Below [`Texts::no_tracks`]: what to do first.
+    pub(crate) tracks_guide: &'static str,
+    /// Below [`Texts::no_downloads`]: what to do first.
+    pub(crate) downloads_guide: &'static str,
+    /// Below [`Texts::empty_list`]: what to do first.
+    pub(crate) list_items_guide: &'static str,
     pub(crate) help: &'static str,
     pub(crate) go_to_tab: &'static str,
     pub(crate) next_tab: &'static str,
@@ -141,6 +151,11 @@ const EN: Texts = Texts {
     player: "Player",
     nothing_is_playing: "Nothing is playing",
     key_hints: " ? Help  q Quit",
+    podcasts_guide: "Press a to add a podcast feed URL.",
+    lists_guide: "Press a to create a list.",
+    tracks_guide: "Press a to add a YouTube Music URL.",
+    downloads_guide: "Press d on an episode or track to download it.",
+    list_items_guide: "Press p on an episode or track to add it.",
     help: "Help",
     go_to_tab: "Go to tab",
     next_tab: "Next tab",
@@ -230,6 +245,11 @@ const JA: Texts = Texts {
     player: "プレーヤー",
     nothing_is_playing: "再生していません",
     key_hints: " ? ヘルプ  q 終了",
+    podcasts_guide: "a キーでポッドキャストのフィードURLを追加します。",
+    lists_guide: "a キーでリストを作成します。",
+    tracks_guide: "a キーで YouTube Music の URL を追加します。",
+    downloads_guide: "エピソードや曲で d キーを押すとダウンロードします。",
+    list_items_guide: "エピソードや曲で p キーを押すと追加します。",
     help: "ヘルプ",
     go_to_tab: "タブへ移動",
     next_tab: "次のタブ",
@@ -321,6 +341,11 @@ const ZH_CN: Texts = Texts {
     player: "播放器",
     nothing_is_playing: "未在播放",
     key_hints: " ? 帮助  q 退出",
+    podcasts_guide: "按 a 添加播客订阅地址。",
+    lists_guide: "按 a 创建列表。",
+    tracks_guide: "按 a 添加 YouTube Music 链接。",
+    downloads_guide: "在单集或曲目上按 d 下载。",
+    list_items_guide: "在单集或曲目上按 p 加入。",
     help: "帮助",
     go_to_tab: "转到标签页",
     next_tab: "下一个标签页",

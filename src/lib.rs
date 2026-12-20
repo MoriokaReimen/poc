@@ -187,7 +187,8 @@ pub trait Screen {
 /// Runs `app` until the user quits, or a signal or an error ends it, and returns the exit code.
 ///
 /// Draws on `screen` at the start and after each event from `next_event`, which blocks until an
-/// event arrives. Only [`Event::Tick`] never changes the screen, so nothing is drawn after it. `screen` is restored exactly once, also after an error. Only then is an error
+/// event arrives. Only [`Event::Tick`] and mouse moves never change the screen, so nothing is drawn
+/// after them. `screen` is restored exactly once, also after an error. Only then is an error
 /// written to `err`, as one line `poc: <message>`.
 ///
 /// `worker` gets the actions of the app, also those of its last event, and is always finished
@@ -225,6 +226,16 @@ pub fn write_error(err: &mut impl Write, message: impl Display) {
     let _ = writeln!(err, "poc: {message}");
 }
 
+/// Whether `event` never changes the screen: a tick, or a move of the mouse, which terminals
+/// report often.
+fn is_idle(event: &Event) -> bool {
+    match event {
+        Event::Tick(_) => true,
+        Event::Terminal(event::Event::Mouse(mouse)) => mouse.kind == event::MouseEventKind::Moved,
+        _ => false,
+    }
+}
+
 /// Returns the signal that ended the loop, or `None` when the user quit.
 fn event_loop(
     app: &mut App,
@@ -238,7 +249,7 @@ fn event_loop(
             screen.draw(app)?;
         }
         let event = next_event()?;
-        changed = !matches!(event, Event::Tick(_));
+        changed = !is_idle(&event);
         let signal = match event {
             Event::Signal(signal) => Some(signal),
             _ => None,
@@ -321,6 +332,40 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(err, b"");
         assert_eq!(*calls.borrow(), ["draw", "read", "draw", "read", "restore"]);
+    }
+
+    #[test]
+    fn easy_controls_mouse_moves_do_not_redraw() {
+        let calls = RefCell::new(Vec::new());
+        let mut screen = FakeScreen {
+            calls: &calls,
+            draw_error: None,
+        };
+        let moved = event::MouseEvent {
+            kind: event::MouseEventKind::Moved,
+            column: 3,
+            row: 3,
+            modifiers: event::KeyModifiers::NONE,
+        };
+        let mut events = [
+            Event::Terminal(event::Event::Mouse(moved)),
+            Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
+        ]
+        .into_iter();
+
+        let code = run(
+            App::new(Size::new(80, 24), Config::default(), Library::default()),
+            &mut screen,
+            &mut IdleWorker,
+            || {
+                calls.borrow_mut().push("read");
+                Ok(events.next().expect("the app reads on after `q`"))
+            },
+            &mut Vec::new(),
+        );
+
+        assert_eq!(code, 0);
+        assert_eq!(*calls.borrow(), ["draw", "read", "read", "restore"]);
     }
 
     #[test]

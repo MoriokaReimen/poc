@@ -21,7 +21,8 @@ use poc::{
 };
 
 const FEED: &str = "https://a.example/feed";
-const HINTS: &str = " ? Help  q Quit";
+/// The hints of the Downloads tab with downloads (easy-controls FR-2).
+const HINTS: &str = " ? Help  q Quit  Enter Open or play  x Remove";
 const CONFIRM_KEYS: &str = "y: Yes  n: No";
 const TIME: &str = "2026-12-20T10:00:00Z";
 

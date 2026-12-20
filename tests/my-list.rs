@@ -20,6 +20,8 @@ const TIME: &str = "2026-12-20T10:00:00Z";
 const INPUT_KEYS: &str = "Enter: OK  Esc: Cancel";
 const CONFIRM_KEYS: &str = "y: Yes  n: No";
 const NOTHING: &str = "Nothing is playing";
+/// The hints of the My Lists tab with lists (easy-controls FR-2), without the first space.
+const LIST_HINTS: &str = "? Help  q Quit  Enter Open or play  a Add  e Rename list  x Remove";
 
 /// The library of the spec, without a list. `E1` is the newest download.
 fn library() -> Library {
@@ -351,7 +353,7 @@ fn ac_2_empty_name_does_nothing() {
             poc.keys(input);
             poc.keys("\n");
             assert_dialog(&poc.tui, title, input, INPUT_KEYS);
-            poc.assert_status("? Help  q Quit");
+            poc.assert_status(LIST_HINTS);
             poc.keys("\x1b");
         }
         assert_eq!(poc.take(), []);
@@ -375,7 +377,7 @@ fn fr_4_list_can_keep_its_name_but_not_take_another() {
     let mut poc = Poc::new(with_lists(&lists));
     poc.keys("2je \n");
     assert_no_dialog(&poc.tui);
-    poc.assert_status("? Help  q Quit");
+    poc.assert_status(LIST_HINTS);
     poc.keys("e\x08\x08\x08\x08\x08\x08\x08Evening\n");
     poc.assert_status("List already exists: Evening");
     assert_dialog(&poc.tui, "Rename list", "Evening", INPUT_KEYS);

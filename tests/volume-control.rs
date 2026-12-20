@@ -163,6 +163,17 @@ fn player_row(end: &str) -> String {
     panel_row(&format!("▶ E1{gap}{right}"), 80)
 }
 
+/// Checks that the screen equals the fixture `text` of this feature in all rows but 5 and 24,
+/// which `easy-controls` changes.
+#[track_caller]
+fn assert_fixture_rows_but_5_and_24(tui: &Tui, text: &str) {
+    for (row, (shown, expected)) in (1..).zip(tui.rows().iter().zip(fixture(text))) {
+        if row != 5 && row != 24 {
+            assert_eq!(shown, expected, "row {row}");
+        }
+    }
+}
+
 // AC-1
 
 #[test]
@@ -176,11 +187,17 @@ fn ac_1_start_screen_shows_the_full_volume_bar() {
 #[test]
 fn ac_1_start_screen_equals_fixture() {
     let tui = Tui::with_library(Library::default());
-    let expected = include_str!(concat!(
+    let own = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/specs/volume-control/main-80x24.txt"
     ));
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/specs/easy-controls/main-80x24.txt"
+    ));
     assert_eq!(tui.rows(), fixture(expected));
+    // easy-controls replaces this fixture and changes only rows 5 and 24 (FR-1, FR-5).
+    assert_fixture_rows_but_5_and_24(&tui, own);
     // The shared fixture of the other tests is this one.
     assert_eq!(MAIN, expected);
 }
@@ -462,11 +479,16 @@ fn ac_8_save_after_going_back_to_the_defaults_has_no_player_key() {
 fn ac_9_help_equals_fixture() {
     let mut tui = Tui::with_library(Library::default());
     tui.send(key('?'));
-    let expected = include_str!(concat!(
+    let own = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/specs/volume-control/help-80x24.txt"
     ));
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/specs/easy-controls/help-80x24.txt"
+    ));
     assert_eq!(tui.rows(), fixture(expected));
+    assert_fixture_rows_but_5_and_24(&tui, own);
     assert_eq!(HELP, expected);
 }
 

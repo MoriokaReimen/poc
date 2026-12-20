@@ -47,7 +47,8 @@ impl App {
             KeyCode::Char('x') => self.remove_selected_download(),
             _ => {
                 let count = self.listed_downloads().len();
-                move_selection(&mut self.downloads, count, code);
+                let page = self.page();
+                move_selection(&mut self.downloads, count, page, code);
                 Vec::new()
             }
         }

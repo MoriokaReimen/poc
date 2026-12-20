@@ -253,7 +253,8 @@ fn ac_12_resize_redraws_and_keeps_the_tab() {
     let rows = tui.rows();
     assert_eq!(rows[1], panel_top("YouTube Music", 100));
     assert_eq!(rows[26], panel_top("Player", 100));
-    assert_eq!(rows[29], " ? Help  q Quit");
+    // easy-controls FR-2: the hints of the YouTube Music tab without tracks.
+    assert_eq!(rows[29], " ? Help  q Quit  a Add");
     assert_eq!(selected_label(&tui), (27, " 3 YouTube Music ".to_owned()));
 }
 
