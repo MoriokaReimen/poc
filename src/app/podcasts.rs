@@ -5,10 +5,12 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
 
-use super::{App, Dialog};
+use super::{App, Dialog, Input};
 use crate::feed::feed_url;
 use crate::text::Texts;
-use crate::widgets::{PANEL_MARGIN, clean, cut, fit_question, list, list_row, move_selection};
+use crate::widgets::{
+    PANEL_MARGIN, clean, cut, fit_question, list, list_row, move_selection, select_up_to,
+};
 use crate::{Action, ItemKey, LoadError, Podcast};
 
 impl App {
@@ -24,7 +26,7 @@ impl App {
         }
         let count = self.library.podcasts.len();
         match code {
-            KeyCode::Char('a') => self.dialog = Some(Dialog::AddPodcast(String::new())),
+            KeyCode::Char('a') => self.dialog = Some(Dialog::Input(Input::Podcast, String::new())),
             KeyCode::Char('x') if count > 0 => self.dialog = Some(Dialog::RemovePodcast),
             KeyCode::Enter if count > 0 => {
                 self.episodes = Some(ListState::default().with_selected(Some(0)));
@@ -39,13 +41,9 @@ impl App {
         let count = self.selected_podcast().map_or(0, |p| p.episodes.len());
         match (&mut self.episodes, code) {
             (_, KeyCode::Esc) => self.episodes = None,
-            (_, KeyCode::Char('d')) => {
+            (_, KeyCode::Enter | KeyCode::Char('d' | 'p')) => {
                 let item = self.selected_episode();
-                return item.map_or_else(Vec::new, |item| self.request_download(item));
-            }
-            (_, KeyCode::Enter) => {
-                let item = self.selected_episode();
-                return item.map_or_else(Vec::new, |item| self.play(item));
+                return item.map_or_else(Vec::new, |item| self.handle_item_key(code, item, None));
             }
             (Some(episodes), _) => move_selection(episodes, count, code),
             (None, _) => {}
@@ -60,27 +58,8 @@ impl App {
         Some(podcast.item(podcast.episodes.get(selected)?).key)
     }
 
-    /// Handles a key while the dialog for a feed URL is open.
-    pub(super) fn handle_input_key(&mut self, code: KeyCode) -> Vec<Action> {
-        let Some(Dialog::AddPodcast(input)) = &mut self.dialog else {
-            return Vec::new();
-        };
-        match code {
-            KeyCode::Char(c) => input.push(c),
-            KeyCode::Backspace => {
-                input.pop();
-            }
-            KeyCode::Enter => {
-                let input = input.clone();
-                return self.submit_url(input.trim());
-            }
-            KeyCode::Esc => self.dialog = None,
-            _ => {}
-        }
-        Vec::new()
-    }
-
-    fn submit_url(&mut self, text: &str) -> Vec<Action> {
+    /// Handles `Enter` in the dialog for a feed URL, with the trimmed input.
+    pub(super) fn submit_url(&mut self, text: &str) -> Vec<Action> {
         if text.is_empty() {
             return Vec::new();
         }
@@ -123,26 +102,19 @@ impl App {
             return Vec::new();
         }
         self.show(&(self.texts.subscribed)(&podcast.title));
-        self.library.podcasts.push(podcast);
+        self.library.add_podcast(podcast);
         vec![Action::SaveLibrary(self.library.clone())]
     }
 
-    /// Removes the selected podcast with its downloads and files.
+    /// Removes the selected podcast with its downloads and files, except those that are in a list.
     pub(super) fn remove_selected_podcast(&mut self) -> Vec<Action> {
-        let podcasts = &mut self.library.podcasts;
-        let selected = self.podcasts.selected();
-        let Some(index) = selected.filter(|&index| index < podcasts.len()) else {
+        let index = self.podcasts.selected().unwrap_or(0);
+        let Some(podcast) = self.library.remove_podcast(index) else {
             return Vec::new();
         };
-        let podcast = podcasts.remove(index);
-        let last = podcasts.len().saturating_sub(1);
-        self.podcasts.select(Some(index.min(last)));
+        select_up_to(&mut self.podcasts, index, self.library.podcasts.len());
         self.show(&(self.texts.removed)(&podcast.title));
-        let items = podcast.episodes.iter().map(|e| podcast.item(e));
-        let mut actions: Vec<Action> = items.flat_map(|item| self.discard(&item)).collect();
-        actions.push(Action::SaveLibrary(self.library.clone()));
-        actions.extend(self.start_downloads());
-        actions
+        self.discard_all(&[podcast])
     }
 
     /// The question whether to remove the selected podcast, at most `max_width` cells wide.
@@ -151,7 +123,8 @@ impl App {
             return String::new();
         };
         let files = podcast.episodes.iter().filter(|e| e.state.file.is_some());
-        let count = files.count();
+        let deleted = files.filter(|e| !self.library.is_listed(&podcast.item(e).key));
+        let count = deleted.count();
         let question = |title: &str| match count {
             0 => (self.texts.remove_question)(title),
             count => (self.texts.remove_with_files_question)(title, count),

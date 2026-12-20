@@ -47,6 +47,7 @@ fn library() -> Library {
     }
     Library {
         podcasts: vec![podcast("https://a.example/feed", "Alpha", episodes)],
+        ..Library::default()
     }
 }
 

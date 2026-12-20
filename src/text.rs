@@ -90,6 +90,19 @@ pub(crate) struct Texts {
     pub(crate) file_not_found: &'static str,
     pub(crate) no_audio_device: &'static str,
     pub(crate) audio_device_stopped: &'static str,
+    pub(crate) new_list: &'static str,
+    pub(crate) remove_list: &'static str,
+    /// The title of the dialog; [`Texts::add_to_list`] is the help text of its key.
+    pub(crate) choose_list: &'static str,
+    pub(crate) remove_from_list: &'static str,
+    /// Takes the name of a list.
+    pub(crate) list_exists: fn(&str) -> String,
+    /// Takes the name of a list.
+    pub(crate) added_to: fn(&str) -> String,
+    /// Takes the name of a list.
+    pub(crate) already_in: fn(&str) -> String,
+    pub(crate) empty_list: &'static str,
+    pub(crate) choose_list_keys: &'static str,
     /// Takes the size of the terminal and the smallest supported size.
     pub(crate) too_small: fn(Size, Size) -> String,
 }
@@ -158,6 +171,15 @@ const EN: Texts = Texts {
     file_not_found: "file not found",
     no_audio_device: "no audio device",
     audio_device_stopped: "the audio device has stopped",
+    new_list: "New list",
+    remove_list: "Remove list",
+    choose_list: "Add to list",
+    remove_from_list: "Remove from list",
+    list_exists: |name| format!("List already exists: {name}"),
+    added_to: |name| format!("Added to {name}"),
+    already_in: |name| format!("Already in {name}"),
+    empty_list: "This list is empty",
+    choose_list_keys: "Enter: Add  Esc: Cancel",
     too_small: |size, min| format!("Terminal too small: {size} (need {min})"),
 };
 
@@ -227,6 +249,15 @@ const JA: Texts = Texts {
     file_not_found: "ファイルが見つかりません",
     no_audio_device: "音声デバイスがありません",
     audio_device_stopped: "音声デバイスが停止しました",
+    new_list: "新しいリスト",
+    remove_list: "リストを削除",
+    choose_list: "リストに追加",
+    remove_from_list: "リストから削除",
+    list_exists: |name| format!("同じ名前のリストがあります: {name}"),
+    added_to: |name| format!("追加しました: {name}"),
+    already_in: |name| format!("すでに入っています: {name}"),
+    empty_list: "このリストは空です",
+    choose_list_keys: "Enter: 追加  Esc: キャンセル",
     too_small: |size, min| format!("端末が小さすぎます: {size} ({min} が必要)"),
 };
 
@@ -294,6 +325,15 @@ const ZH_CN: Texts = Texts {
     file_not_found: "找不到文件",
     no_audio_device: "没有音频设备",
     audio_device_stopped: "音频设备已停止",
+    new_list: "新建列表",
+    remove_list: "删除列表",
+    choose_list: "加入列表",
+    remove_from_list: "从列表移除",
+    list_exists: |name| format!("列表已存在: {name}"),
+    added_to: |name| format!("已加入: {name}"),
+    already_in: |name| format!("已在列表中: {name}"),
+    empty_list: "此列表为空",
+    choose_list_keys: "Enter: 添加  Esc: 取消",
     too_small: |size, min| format!("终端太小: {size} (需要 {min})"),
 };
 

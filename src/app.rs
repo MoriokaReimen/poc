@@ -2,6 +2,7 @@
 
 mod downloads;
 mod help;
+mod lists;
 mod player;
 mod podcasts;
 
@@ -19,13 +20,15 @@ use crate::text::Texts;
 use crate::widgets::{
     DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, fit_question, panel,
 };
-use crate::{Action, Config, Event, Language, Library, Theme};
+use crate::{Action, Config, Event, ItemKey, Language, Library, Theme};
 
 const MIN_SIZE: Size = Size::new(80, 24);
 
 const TAB_COUNT: usize = 4;
 /// The index of the Podcasts tab.
 const PODCASTS: usize = 0;
+/// The index of the My Lists tab.
+const LISTS: usize = 1;
 /// The index of the Downloads tab.
 const DOWNLOADS: usize = 3;
 
@@ -40,6 +43,10 @@ pub struct App {
     podcasts: ListState,
     /// The selection in the episode list of the selected podcast, while that list is open.
     episodes: Option<ListState>,
+    /// The selection in the overview of the lists.
+    lists: ListState,
+    /// The selection in the selected list, while it is open.
+    items: Option<ListState>,
     /// The selection in the Downloads tab.
     downloads: ListState,
     queue: Queue,
@@ -53,8 +60,8 @@ pub struct App {
 
 enum Dialog {
     Help,
-    /// Holds the input.
-    AddPodcast(String),
+    /// Asks for a text, and holds the input.
+    Input(Input, String),
     /// Asks whether to remove the selected podcast.
     RemovePodcast,
     /// Asks whether to delete `file`, the one of the item with this title.
@@ -62,6 +69,26 @@ enum Dialog {
         title: String,
         file: String,
     },
+    /// Asks whether to remove the selected list.
+    RemoveList,
+    /// Asks whether to remove the selected item from the open list.
+    RemoveItem,
+    /// Asks to which list `item` is added.
+    ChooseList {
+        item: ItemKey,
+        selection: ListState,
+    },
+}
+
+/// What an input dialog asks for.
+#[derive(Clone, Copy)]
+enum Input {
+    /// The URL of a feed to add.
+    Podcast,
+    /// The name of a list to create.
+    NewList,
+    /// The new name of the selected list.
+    RenameList,
 }
 
 impl App {
@@ -78,6 +105,8 @@ impl App {
             message: None,
             podcasts: ListState::default().with_selected(Some(0)),
             episodes: None,
+            lists: ListState::default().with_selected(Some(0)),
+            items: None,
             downloads: ListState::default().with_selected(Some(0)),
             queue: Queue::new(config.download.parallel),
             player: Player::new(),
@@ -183,11 +212,35 @@ impl App {
                     self.dialog = None;
                 }
             }
-            Some(Dialog::AddPodcast(_)) => return self.handle_input_key(key.code),
-            Some(Dialog::RemovePodcast | Dialog::DeleteFile { .. }) => {
-                return self.handle_confirmation_key(key.code);
-            }
+            Some(Dialog::Input(..)) => return self.handle_input_key(key.code),
+            Some(Dialog::ChooseList { .. }) => return self.handle_choice_key(key.code),
+            Some(_) => return self.handle_confirmation_key(key.code),
             None => return self.handle_main_key(key.code),
+        }
+        Vec::new()
+    }
+
+    /// Handles a key while an input dialog is open.
+    fn handle_input_key(&mut self, code: KeyCode) -> Vec<Action> {
+        let Some(Dialog::Input(kind, input)) = &mut self.dialog else {
+            return Vec::new();
+        };
+        match code {
+            KeyCode::Char(c) => input.push(c),
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Enter => {
+                let (kind, input) = (*kind, input.clone());
+                let input = input.trim();
+                return match kind {
+                    Input::Podcast => self.submit_url(input),
+                    Input::NewList => self.create_list(input),
+                    Input::RenameList => self.rename_list(input),
+                };
+            }
+            KeyCode::Esc => self.dialog = None,
+            _ => {}
         }
         Vec::new()
     }
@@ -205,6 +258,8 @@ impl App {
                 actions.push(Action::DeleteFile { title, file });
                 actions
             }
+            Some(Dialog::RemoveList) => self.remove_selected_list(),
+            Some(Dialog::RemoveItem) => self.remove_selected_item(),
             _ => Vec::new(),
         }
     }
@@ -218,11 +273,36 @@ impl App {
             KeyCode::Char('?') => self.dialog = Some(Dialog::Help),
             KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
             KeyCode::Char(digit @ '1'..='4') => self.tab = usize::from(digit as u8 - b'1'),
-            _ if self.tab == PODCASTS => return self.handle_podcasts_key(code),
-            _ if self.tab == DOWNLOADS => return self.handle_downloads_key(code),
-            _ => {}
+            _ => return self.handle_tab_key(code),
         }
         Vec::new()
+    }
+
+    /// Handles a key whose meaning depends on the tab.
+    fn handle_tab_key(&mut self, code: KeyCode) -> Vec<Action> {
+        match self.tab {
+            PODCASTS => self.handle_podcasts_key(code),
+            LISTS => self.handle_lists_key(code),
+            DOWNLOADS => self.handle_downloads_key(code),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Handles a key that does the same with the selected `item` in every tab.
+    ///
+    /// `list` is the name of the list in which it is selected, if it is in one.
+    fn handle_item_key(
+        &mut self,
+        code: KeyCode,
+        item: ItemKey,
+        list: Option<String>,
+    ) -> Vec<Action> {
+        match code {
+            KeyCode::Enter => self.play(item, list),
+            KeyCode::Char('d') => self.request_download(item),
+            KeyCode::Char('p') => self.choose_list(item),
+            _ => Vec::new(),
+        }
     }
 
     /// Shows a message in the status line. It may hold text from outside.
@@ -279,6 +359,10 @@ impl App {
             self.draw_podcasts(frame, area);
             return;
         }
+        if self.tab == LISTS && !self.library.lists.is_empty() {
+            self.draw_lists(frame, area);
+            return;
+        }
         if self.tab == DOWNLOADS && !self.listed_downloads().is_empty() {
             self.draw_downloads(frame, area);
             return;
@@ -288,28 +372,55 @@ impl App {
         frame.render_widget(Paragraph::new(text).block(panel), area);
     }
 
-    fn draw_open_dialog(&self, frame: &mut Frame) {
-        let texts = self.texts;
+    fn draw_open_dialog(&mut self, frame: &mut Frame) {
+        let (texts, accent) = (self.texts, self.theme.accent());
         let text_width = usize::from(DIALOG_SIZE.width - PANEL_MARGIN);
-        let (size, title, text) = match &self.dialog {
+        let (size, title, text) = match &mut self.dialog {
             None => return,
             Some(Dialog::Help) => (help::SIZE, texts.help, help::text(texts)),
-            Some(Dialog::AddPodcast(input)) => {
+            Some(Dialog::Input(kind, input)) => {
+                let title = match kind {
+                    Input::Podcast => texts.add_podcast,
+                    Input::NewList => texts.new_list,
+                    Input::RenameList => texts.rename_list,
+                };
                 let text = format!("{}\n{}", end(&clean(input), text_width), texts.input_keys);
-                (DIALOG_SIZE, texts.add_podcast, text)
+                (DIALOG_SIZE, title, text)
             }
-            Some(Dialog::RemovePodcast) => {
-                let question = self.remove_question(text_width);
-                let text = format!("{question}\n{}", texts.confirm_keys);
-                (DIALOG_SIZE, texts.remove_podcast, text)
+            Some(Dialog::ChooseList { selection, .. }) => {
+                lists::draw_choice(frame, &self.library.lists, selection, texts, accent);
+                return;
             }
-            Some(Dialog::DeleteFile { title, .. }) => {
-                let question = fit_question(texts.delete_question, title, text_width);
+            Some(_) => {
+                let (title, question) = self.confirmation(text_width);
                 let text = format!("{question}\n{}", texts.confirm_keys);
-                (DIALOG_SIZE, texts.delete_file, text)
+                (DIALOG_SIZE, title, text)
             }
         };
-        draw_dialog(frame, size, title, &text, self.theme.accent());
+        draw_dialog(frame, size, title, &text, accent);
+    }
+
+    /// The title and the question of the open confirmation dialog, at most `max_width` cells wide.
+    fn confirmation(&self, max_width: usize) -> (&'static str, String) {
+        let texts = self.texts;
+        let remove = |title: &str| fit_question(texts.remove_question, title, max_width);
+        match &self.dialog {
+            Some(Dialog::RemovePodcast) => (texts.remove_podcast, self.remove_question(max_width)),
+            Some(Dialog::DeleteFile { title, .. }) => {
+                let question = fit_question(texts.delete_question, title, max_width);
+                (texts.delete_file, question)
+            }
+            Some(Dialog::RemoveList) => {
+                let name = self.selected_list().map_or("", |list| &list.name);
+                (texts.remove_list, remove(name))
+            }
+            Some(Dialog::RemoveItem) => {
+                let item = self.selected_item();
+                let title = item.map_or_else(String::new, |item| self.title(&item));
+                (texts.remove_from_list, remove(&title))
+            }
+            _ => ("", String::new()),
+        }
     }
 }
 

@@ -10,7 +10,7 @@ use crate::library::Item;
 use crate::queue::{Download, DownloadState, progress_text, size_text};
 use crate::text::Texts;
 use crate::widgets::{PANEL_MARGIN, clean, list, list_row, move_selection};
-use crate::{Action, DownloadError, DownloadedFile, ItemKey};
+use crate::{Action, DownloadError, DownloadedFile, ItemKey, Podcast};
 
 impl App {
     /// The items of the Downloads tab, in the order of their rows.
@@ -41,8 +41,7 @@ impl App {
     /// Handles a key of the Downloads tab while no dialog is open.
     pub(super) fn handle_downloads_key(&mut self, code: KeyCode) -> Vec<Action> {
         match code {
-            KeyCode::Char('d') => self.with_selected_download(Self::request_download),
-            KeyCode::Enter => self.with_selected_download(Self::play),
+            KeyCode::Enter | KeyCode::Char('d' | 'p') => self.handle_download_key(code),
             KeyCode::Char('x') => self.remove_selected_download(),
             _ => {
                 let count = self.listed_downloads().len();
@@ -52,15 +51,12 @@ impl App {
         }
     }
 
-    /// Calls `work` with the selected item, and keeps it selected when that moves its row.
-    fn with_selected_download(
-        &mut self,
-        work: fn(&mut Self, ItemKey) -> Vec<Action>,
-    ) -> Vec<Action> {
+    /// Handles a key for the selected item, and keeps it selected when that moves its row.
+    fn handle_download_key(&mut self, code: KeyCode) -> Vec<Action> {
         let Some(item) = self.selected_download().map(|item| item.key) else {
             return Vec::new();
         };
-        let actions = work(self, item.clone());
+        let actions = self.handle_item_key(code, item.clone(), None);
         self.reselect_download(&item);
         actions
     }
@@ -102,6 +98,18 @@ impl App {
         actions
     }
 
+    /// Discards all episodes of `podcasts`, which are no longer in the library, and saves it.
+    pub(super) fn discard_all(&mut self, podcasts: &[Podcast]) -> Vec<Action> {
+        let mut actions = Vec::new();
+        for podcast in podcasts {
+            let items = podcast.episodes.iter().map(|e| podcast.item(e));
+            actions.extend(items.flat_map(|item| self.discard(&item)));
+        }
+        actions.push(Action::SaveLibrary(self.library.clone()));
+        actions.extend(self.start_downloads());
+        actions
+    }
+
     /// Adds a download of `item` unless it is downloaded, queued or running.
     pub(super) fn request_download(&mut self, item: ItemKey) -> Vec<Action> {
         let found = self.library.item(&item);
@@ -132,16 +140,22 @@ impl App {
     ) -> Vec<Action> {
         let mut actions = match result {
             Ok(file) => self.file_downloaded(id, time, file),
-            Err(error) => {
-                let Some(item) = self.queue.fail(id) else {
-                    return Vec::new();
-                };
-                self.forget_wanted(&item);
-                let title = self.title(&item);
-                self.show_error(|texts| (texts.cannot_download)(&title, &reason(texts, &error)))
-            }
+            Err(error) => self.download_failed(id, &error),
         };
         actions.extend(self.start_downloads());
+        actions
+    }
+
+    fn download_failed(&mut self, id: u64, error: &DownloadError) -> Vec<Action> {
+        let Some(item) = self.queue.fail(id) else {
+            return Vec::new();
+        };
+        let title = self.title(&item);
+        let mut actions =
+            self.show_error(|texts| (texts.cannot_download)(&title, &reason(texts, error)));
+        if self.forget_wanted(&item) {
+            actions.extend(self.play_next(&item));
+        }
         actions
     }
 

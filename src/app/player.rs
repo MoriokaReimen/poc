@@ -16,6 +16,8 @@ pub(super) struct Player {
     loaded: Option<Loaded>,
     /// The item to play when its download finishes.
     wanted: Option<ItemKey>,
+    /// The name of the list that goes on when an item ends.
+    playing_list: Option<String>,
     /// In tenths, from 5 to 20.
     speed: u8,
     /// In percent.
@@ -43,9 +45,18 @@ impl Player {
         Self {
             loaded: None,
             wanted: None,
+            playing_list: None,
             speed: 10,
             volume: 100,
             next_id: 0,
+        }
+    }
+
+    /// Follows the list `name` to its `new` name, or ends it as the playing list when it has none
+    /// because it was removed.
+    pub(super) fn list_renamed(&mut self, name: &str, new: Option<&str>) {
+        if self.playing_list.as_deref() == Some(name) {
+            self.playing_list = new.map(str::to_owned);
         }
     }
 
@@ -119,11 +130,42 @@ impl App {
     }
 
     /// Plays `item`, after its download if it is not downloaded. The loaded item just goes on.
-    pub(super) fn play(&mut self, item: ItemKey) -> Vec<Action> {
+    ///
+    /// The list with the name `list` becomes the playing list. `None` ends the playing list, unless
+    /// `item` is loaded.
+    pub(super) fn play(&mut self, item: ItemKey, list: Option<String>) -> Vec<Action> {
         self.player.wanted = None;
-        if self.is_loaded(&item) {
+        let is_loaded = self.is_loaded(&item);
+        if list.is_some() || !is_loaded {
+            self.player.playing_list = list;
+        }
+        if is_loaded {
             return Vec::new();
         }
+        self.download_and_play(item)
+    }
+
+    /// Plays the item after `item`, which has ended or failed, in the playing list.
+    ///
+    /// Does nothing while another item is loaded or waits for its download.
+    pub(super) fn play_next(&mut self, item: &ItemKey) -> Vec<Action> {
+        if self.player.loaded.is_some() || self.player.wanted.is_some() {
+            return Vec::new();
+        }
+        let next = self.next_item(item).cloned();
+        next.map_or_else(Vec::new, |next| self.download_and_play(next))
+    }
+
+    /// The item after `item` in the playing list.
+    fn next_item(&self, item: &ItemKey) -> Option<&ItemKey> {
+        let name = self.player.playing_list.as_ref()?;
+        let list = self.library.lists.iter().find(|l| l.name == *name)?;
+        let index = list.items.iter().position(|i| i == item)?;
+        list.items.get(index + 1)
+    }
+
+    /// Plays `item`, which is not loaded, after its download if it is not downloaded.
+    fn download_and_play(&mut self, item: ItemKey) -> Vec<Action> {
         let state = self.library.item(&item).map(|item| item.state);
         if state.is_some_and(|state| state.file.is_none()) {
             self.player.wanted = Some(item.clone());
@@ -177,8 +219,11 @@ impl App {
     }
 
     /// Forgets the request to play `item` after its download, because there is none any more.
-    pub(super) fn forget_wanted(&mut self, item: &ItemKey) {
-        self.player.wanted.take_if(|wanted| wanted == item);
+    ///
+    /// Returns whether there was such a request.
+    pub(super) fn forget_wanted(&mut self, item: &ItemKey) -> bool {
+        let wanted = self.player.wanted.take_if(|wanted| wanted == item);
+        wanted.is_some()
     }
 
     /// Stops the loaded item if it plays `file`, which is about to be deleted.
@@ -259,13 +304,17 @@ impl App {
         if self.player.loaded_as(id).is_none() {
             return Vec::new();
         }
-        let loaded = self.player.loaded.take();
-        let Some(state) = loaded.and_then(|loaded| self.library.state_mut(&loaded.item)) else {
+        let Some(Loaded { item, .. }) = self.player.loaded.take() else {
+            return Vec::new();
+        };
+        let Some(state) = self.library.state_mut(&item) else {
             return Vec::new();
         };
         state.position = 0;
         state.played_at = Some(time);
-        vec![Action::SaveLibrary(self.library.clone())]
+        let mut actions = vec![Action::SaveLibrary(self.library.clone())];
+        actions.extend(self.play_next(&item));
+        actions
     }
 
     /// Handles the failure of the playback `id`.
@@ -280,6 +329,7 @@ impl App {
         let mut actions =
             self.show_error(|texts| (texts.cannot_play)(&title, &reason(texts, error)));
         actions.extend(save);
+        actions.extend(self.play_next(&item));
         actions
     }
 

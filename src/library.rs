@@ -1,6 +1,7 @@
 //! The library: the subscribed podcasts with their episodes, as `library.json` keeps them.
 
 use std::cmp::Reverse;
+use std::mem;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,22 @@ struct Content<'a> {
 pub struct Library {
     /// The subscribed podcasts, in the order they were added.
     pub podcasts: Vec<Podcast>,
+    /// Removed podcasts with only those of their episodes that are in a list. None of them has the
+    /// URL of a subscribed podcast.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept_podcasts: Vec<Podcast>,
+    /// The lists of the user, in the order they were created.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lists: Vec<List>,
+}
+
+/// A list of the user.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct List {
+    /// The name that the user gave it. No two lists of a library have the same.
+    pub name: String,
+    /// The items in playing order. Each one is in the library, and in the list only once.
+    pub items: Vec<ItemKey>,
 }
 
 /// A subscribed feed.
@@ -93,9 +110,10 @@ impl ItemState {
 }
 
 /// Names an item of the library that can be downloaded.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
 pub enum ItemKey {
-    /// An episode of a subscribed podcast.
+    /// An episode of a subscribed podcast, or of a removed one when it is in a list.
     Episode {
         /// The URL of the podcast.
         podcast: String,
@@ -133,7 +151,8 @@ impl Library {
     /// The item that `key` names, or `None` when it is no longer in the library.
     pub(crate) fn item(&self, key: &ItemKey) -> Option<Item<'_>> {
         let ItemKey::Episode { podcast, id } = key;
-        let podcast = self.podcasts.iter().find(|p| p.url == *podcast)?;
+        let mut podcasts = self.podcasts.iter().chain(&self.kept_podcasts);
+        let podcast = podcasts.find(|p| p.url == *podcast)?;
         let episode = podcast.episodes.iter().find(|e| e.id == *id)?;
         Some(podcast.item(episode))
     }
@@ -141,14 +160,16 @@ impl Library {
     /// The state of the item that `key` names, see [`Library::item`].
     pub(crate) fn state_mut(&mut self, key: &ItemKey) -> Option<&mut ItemState> {
         let ItemKey::Episode { podcast, id } = key;
-        let podcast = self.podcasts.iter_mut().find(|p| p.url == *podcast)?;
+        let mut podcasts = self.podcasts.iter_mut().chain(&mut self.kept_podcasts);
+        let podcast = podcasts.find(|p| p.url == *podcast)?;
         let episode = podcast.episodes.iter_mut().find(|e| e.id == *id)?;
         Some(&mut episode.state)
     }
 
     /// The states of all items.
     pub(crate) fn states_mut(&mut self) -> impl Iterator<Item = &mut ItemState> {
-        let episodes = self.podcasts.iter_mut().flat_map(|p| &mut p.episodes);
+        let podcasts = self.podcasts.iter_mut().chain(&mut self.kept_podcasts);
+        let episodes = podcasts.flat_map(|p| &mut p.episodes);
         episodes.map(|episode| &mut episode.state)
     }
 
@@ -157,6 +178,7 @@ impl Library {
         let mut items: Vec<Item> = self
             .podcasts
             .iter()
+            .chain(&self.kept_podcasts)
             .flat_map(|podcast| {
                 let episodes = podcast.episodes.iter();
                 let downloaded = episodes.filter(|episode| episode.state.file.is_some());
@@ -167,9 +189,73 @@ impl Library {
         items
     }
 
+    /// Whether a list holds the item that `key` names.
+    pub(crate) fn is_listed(&self, key: &ItemKey) -> bool {
+        self.lists.iter().any(|list| list.items.contains(key))
+    }
+
+    /// Adds `podcast`, whose URL must be new, at the end of the podcasts.
+    ///
+    /// Episodes that were kept from this podcast become its episodes again with their state, also
+    /// when the feed no longer has them. The order stays the one of [`Podcast::episodes`].
+    pub(crate) fn add_podcast(&mut self, mut podcast: Podcast) {
+        let index = self.kept_podcasts.iter().position(|p| p.url == podcast.url);
+        let kept = index.map(|index| self.kept_podcasts.remove(index));
+        let episodes = &mut podcast.episodes;
+        for old in kept.into_iter().flat_map(|podcast| podcast.episodes) {
+            match episodes.iter_mut().find(|new| new.id == old.id) {
+                Some(new) => new.state = old.state,
+                None => episodes.push(old),
+            }
+        }
+        // The sort keeps the feed order of equal dates, and `None` is the smallest.
+        episodes.sort_by_key(|episode| Reverse(episode.published));
+        self.podcasts.push(podcast);
+    }
+
+    /// Splits `podcast` into one with its episodes that are in a list, and one with the others.
+    fn split(&self, mut podcast: Podcast) -> (Podcast, Podcast) {
+        let episodes = mem::take(&mut podcast.episodes).into_iter();
+        let (listed, others) = episodes.partition(|e| self.is_listed(&podcast.item(e).key));
+        let listed = Podcast {
+            episodes: listed,
+            ..podcast.clone()
+        };
+        podcast.episodes = others;
+        (listed, podcast)
+    }
+
+    /// Removes the podcast at `index`, but keeps its episodes that are in a list.
+    ///
+    /// Returns the podcast with the other episodes, which are no longer in the library, or `None`
+    /// when there is no such podcast.
+    pub(crate) fn remove_podcast(&mut self, index: usize) -> Option<Podcast> {
+        if index >= self.podcasts.len() {
+            return None;
+        }
+        let podcast = self.podcasts.remove(index);
+        let (listed, others) = self.split(podcast);
+        if !listed.episodes.is_empty() {
+            self.kept_podcasts.push(listed);
+        }
+        Some(others)
+    }
+
+    /// Removes the kept episodes that are no longer in any list, and returns them under their
+    /// podcasts. The caller must discard their files.
+    pub(crate) fn remove_unlisted(&mut self) -> Vec<Podcast> {
+        let kept = mem::take(&mut self.kept_podcasts).into_iter();
+        let (mut listed, mut others): (Vec<_>, Vec<_>) = kept.map(|p| self.split(p)).unzip();
+        listed.retain(|podcast| !podcast.episodes.is_empty());
+        others.retain(|podcast| !podcast.episodes.is_empty());
+        self.kept_podcasts = listed;
+        others
+    }
+
     /// Reads a library from `text`, the content of `library.json`.
     ///
-    /// Unknown keys are ignored, and missing optional keys get their defaults.
+    /// Unknown keys are ignored, and missing optional keys get their defaults. Items of a list that
+    /// are not in the library are left out.
     ///
     /// # Errors
     /// Returns the reason in English: `unsupported version <n>` when `version` is not 1, whatever
@@ -180,7 +266,13 @@ impl Library {
         if header.version != VERSION {
             return Err(format!("unsupported version {}", header.version));
         }
-        serde_json::from_str(text).map_err(|error| error.to_string())
+        let mut library: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        let mut lists = mem::take(&mut library.lists);
+        for list in &mut lists {
+            list.items.retain(|item| library.item(item).is_some());
+        }
+        library.lists = lists;
+        Ok(library)
     }
 
     /// Returns the content of `library.json` for this library, with `version` 1.
@@ -232,6 +324,7 @@ mod tests {
                     state: ItemState::default(),
                 }],
             }],
+            ..Library::default()
         }
     }
 
@@ -364,5 +457,194 @@ mod tests {
             // The messages belong to the parser.
             assert_ne!(Library::parse(text).unwrap_err(), "", "{text:?}");
         }
+    }
+
+    /// The podcast `https://<name>.example` with these episodes, each with the file `<name>-<id>`.
+    fn podcast(name: &str, ids: &[&str]) -> Podcast {
+        let episodes = ids.iter().zip((1..=28).rev()).map(|(id, day)| Episode {
+            id: (*id).to_owned(),
+            title: (*id).to_owned(),
+            published: Some(format!("2026-12-{day:02}T08:00:00Z").parse().unwrap()),
+            audio_url: format!("https://{name}.example/{id}.mp3"),
+            state: ItemState {
+                file: Some(format!("{name}-{id}")),
+                position: 5,
+                ..ItemState::default()
+            },
+        });
+        Podcast {
+            url: format!("https://{name}.example"),
+            title: name.to_owned(),
+            episodes: episodes.collect(),
+        }
+    }
+
+    fn key(podcast: &str, id: &str) -> ItemKey {
+        ItemKey::Episode {
+            podcast: format!("https://{podcast}.example"),
+            id: id.to_owned(),
+        }
+    }
+
+    fn list(name: &str, items: &[ItemKey]) -> List {
+        List {
+            name: name.to_owned(),
+            items: items.to_vec(),
+        }
+    }
+
+    /// The podcast with only the episodes `ids`.
+    fn only(mut podcast: Podcast, ids: &[&str]) -> Podcast {
+        podcast.episodes.retain(|e| ids.contains(&e.id.as_str()));
+        podcast
+    }
+
+    /// The podcast as its feed gives it, without any state.
+    fn fresh(mut podcast: Podcast) -> Podcast {
+        for episode in &mut podcast.episodes {
+            episode.state = ItemState::default();
+        }
+        podcast
+    }
+
+    /// The podcasts `a` (`1` to `3`) and `b` (`1`), and two lists.
+    fn with_lists() -> Library {
+        Library {
+            podcasts: vec![podcast("a", &["1", "2", "3"]), podcast("b", &["1"])],
+            lists: vec![
+                list("L", &[key("a", "3"), key("a", "1")]),
+                list("M", &[key("a", "1")]),
+            ],
+            ..Library::default()
+        }
+    }
+
+    /// The library of [`with_lists`] after removing `a`.
+    fn with_kept() -> Library {
+        Library {
+            podcasts: vec![podcast("b", &["1"])],
+            kept_podcasts: vec![only(podcast("a", &["1", "2", "3"]), &["1", "3"])],
+            ..with_lists()
+        }
+    }
+
+    #[test]
+    fn my_list_file_format_has_the_lists_and_survives_a_round_trip() {
+        let library = with_kept();
+        let text = library.to_json();
+        let json: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["lists"][0]["name"], "L");
+        assert_eq!(json["lists"][0]["items"].as_array().unwrap().len(), 2);
+        assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    #[test]
+    fn my_list_references_to_nothing_are_dropped_when_loading() {
+        let expected = with_kept();
+        let mut broken = with_kept();
+        broken.lists[0].items.insert(1, key("a", "2"));
+        broken.lists[0].items.push(key("none", "1"));
+        broken.lists[1].items.insert(0, key("b", "3"));
+        assert_eq!(Library::parse(&broken.to_json()), Ok(expected));
+
+        broken.lists = vec![list("Empty", &[key("none", "1")])];
+        let lists = Library::parse(&broken.to_json()).unwrap().lists;
+        assert_eq!(lists, [list("Empty", &[])]);
+    }
+
+    /// Episode IDs are unique only in their podcast.
+    #[test]
+    fn my_list_fr_8_item_is_listed_when_any_list_holds_it() {
+        let library = with_lists();
+        assert!(library.is_listed(&key("a", "1")));
+        assert!(library.is_listed(&key("a", "3")));
+        assert!(!library.is_listed(&key("a", "2")));
+        assert!(!library.is_listed(&key("b", "1")));
+        assert!(!Library::default().is_listed(&key("a", "1")));
+    }
+
+    #[test]
+    fn my_list_fr_17_removed_podcast_keeps_its_listed_episodes() {
+        let mut library = with_lists();
+        let removed = library.remove_podcast(0);
+        assert_eq!(removed, Some(only(podcast("a", &["1", "2", "3"]), &["2"])));
+        assert_eq!(library, with_kept());
+    }
+
+    #[test]
+    fn my_list_fr_17_podcast_without_listed_episodes_leaves_nothing() {
+        let mut library = with_lists();
+        assert_eq!(library.remove_podcast(1), Some(podcast("b", &["1"])));
+        assert_eq!(library.kept_podcasts, []);
+        assert_eq!(library.remove_podcast(1), None);
+        assert_eq!(library.podcasts.len(), 1);
+    }
+
+    #[test]
+    fn my_list_fr_17_kept_episodes_are_items_of_the_library() {
+        let mut library = with_kept();
+        let item = library.item(&key("a", "3")).expect("it is kept");
+        assert_eq!(
+            (item.key.clone(), item.title, item.url),
+            (key("a", "3"), "3", "https://a.example/3.mp3")
+        );
+        assert!(library.item(&key("a", "2")).is_none());
+        let files: Vec<_> = library.downloaded().iter().map(|i| i.key.clone()).collect();
+        assert_eq!(files.len(), 3);
+        assert!(files.contains(&key("a", "1")), "{files:?}");
+        assert_eq!(library.states_mut().count(), 3);
+        library.state_mut(&key("a", "3")).unwrap().position = 9;
+        assert_eq!(library.item(&key("a", "3")).unwrap().state.position, 9);
+    }
+
+    #[test]
+    fn my_list_fr_18_kept_episode_goes_with_its_last_list() {
+        let mut library = with_kept();
+        assert_eq!(library.remove_unlisted(), []);
+        assert_eq!(library, with_kept());
+
+        // `1` is still in `M`.
+        library.lists.remove(0);
+        let all = podcast("a", &["1", "2", "3"]);
+        assert_eq!(library.remove_unlisted(), [only(all.clone(), &["3"])]);
+        assert_eq!(library.kept_podcasts, [only(all.clone(), &["1"])]);
+
+        library.lists.clear();
+        assert_eq!(library.remove_unlisted(), [only(all, &["1"])]);
+        assert_eq!(library.kept_podcasts, []);
+        assert_eq!(library.podcasts, [podcast("b", &["1"])]);
+    }
+
+    #[test]
+    fn my_list_fr_20_kept_episodes_return_to_their_podcast() {
+        let mut library = with_kept();
+        library.add_podcast(fresh(podcast("a", &["1", "2", "3"])));
+        let mut expected = with_lists();
+        expected.podcasts.reverse();
+        expected.podcasts[1].episodes[1].state = ItemState::default();
+        assert_eq!(library, expected);
+    }
+
+    #[test]
+    fn my_list_fr_20_kept_episode_that_the_feed_lost_takes_its_place_by_date() {
+        for (lost, left) in [("1", ["2", "3"]), ("3", ["1", "2"])] {
+            let mut library = with_kept();
+            let feed = fresh(podcast("a", &["1", "2", "3"]));
+            library.add_podcast(only(feed, &left));
+            let episodes = &library.podcasts[1].episodes;
+            let ids: Vec<&str> = episodes.iter().map(|e| e.id.as_str()).collect();
+            assert_eq!(ids, ["1", "2", "3"], "without {lost}");
+            let state = library.item(&key("a", lost)).unwrap().state;
+            assert_eq!(state.file, Some(format!("a-{lost}")));
+            assert_eq!(library.kept_podcasts, []);
+        }
+    }
+
+    #[test]
+    fn my_list_fr_20_other_kept_podcasts_stay() {
+        let mut library = with_kept();
+        library.add_podcast(fresh(podcast("c", &["1"])));
+        assert_eq!(library.kept_podcasts, with_kept().kept_podcasts);
+        assert_eq!(library.podcasts[1], fresh(podcast("c", &["1"])));
     }
 }
