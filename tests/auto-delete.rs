@@ -14,7 +14,8 @@ use poc::{
 };
 
 const FEED: &str = "https://a.example/feed";
-const HINTS: &str = " ? Help  q Quit";
+/// The hints of the Podcasts tab with podcasts (easy-controls FR-2).
+const HINTS: &str = " ? Help  q Quit  Enter Open or play  a Add  x Remove  r Check for updates";
 const NOW: &str = "2026-12-20T10:00:00Z";
 const DAYS_AGO_30: &str = "2026-11-20T10:00:00Z";
 const DAYS_AGO_3: &str = "2026-12-17T10:00:00Z";

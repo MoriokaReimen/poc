@@ -3,7 +3,9 @@
 mod deletions;
 mod downloads;
 mod help;
+mod hints;
 mod lists;
+mod mouse;
 mod player;
 mod podcasts;
 mod tracks;
@@ -19,6 +21,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListState, Paragraph, Tabs};
 
 use self::deletions::Deletions;
+use self::mouse::Hits;
 use self::player::Player;
 use self::updates::Updates;
 use crate::queue::Queue;
@@ -66,6 +69,8 @@ pub struct App {
     deletions: Deletions,
     /// The size that was last drawn or reported by a resize.
     size: Size,
+    /// Where the mouse hits what, as it was last drawn.
+    hits: Hits,
     theme: Theme,
     texts: &'static Texts,
     library: Library,
@@ -131,6 +136,7 @@ impl App {
             updates: Updates::new(config.update),
             deletions: Deletions::new(config.auto_delete),
             size,
+            hits: Hits::default(),
             theme: config.theme,
             texts: config.language.texts(),
             library,
@@ -165,6 +171,7 @@ impl App {
                 self.message = None;
                 self.handle_key(&key)
             }
+            TerminalEvent::Mouse(mouse) => self.handle_mouse(mouse),
             _ => Vec::new(),
         };
         ControlFlow::Continue(actions)
@@ -286,6 +293,7 @@ impl App {
         match code {
             KeyCode::Char('?') => self.dialog = Some(Dialog::Help),
             KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
+            KeyCode::BackTab => self.tab = (self.tab + TAB_COUNT - 1) % TAB_COUNT,
             KeyCode::Char('r') => return self.start_check(true),
             KeyCode::Char(digit @ '1'..='4') => self.tab = usize::from(digit as u8 - b'1'),
             _ => return self.handle_tab_key(code),
@@ -340,6 +348,7 @@ impl App {
     fn draw_screen(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.size = area.as_size();
+        self.hits = Hits::default();
         if is_too_small(self.size) {
             frame.render_widget((self.texts.too_small)(self.size, MIN_SIZE), area);
             return;
@@ -354,22 +363,25 @@ impl App {
         self.draw_tab_bar(frame, tab_bar);
         self.draw_content(frame, content);
         let panel = panel(self.texts.player, self.theme).title_bottom(self.volume_line());
-        let text = self.player_line(usize::from(player.width - PANEL_MARGIN));
+        let inside = panel.inner(player);
+        let (text, bar) = self.player_line(usize::from(inside.width));
+        self.hits.bar = bar.map_or_else(Rect::default, |x| player::bar_area(inside, x));
         frame.render_widget(Paragraph::new(text).block(panel), player);
         self.draw_status(frame, status);
         self.draw_open_dialog(frame);
     }
 
     /// Draws the tabs, and the banner of the theme after them if it fits.
-    fn draw_tab_bar(&self, frame: &mut Frame, area: Rect) {
+    fn draw_tab_bar(&mut self, frame: &mut Frame, area: Rect) {
         let theme = self.theme;
         let labels: Vec<Line> = (1..)
             .zip(tabs(self.texts))
-            .map(|(key, (title, _))| {
+            .map(|(key, (title, ..))| {
                 let key = Span::styled(key.to_string(), theme.style(Part::TabNumber));
                 Line::from(vec![" ".into(), key, format!(" {title} ").into()])
             })
             .collect();
+        self.hits.tabs = mouse::tab_areas(&labels, area);
         // The labels, one divider between each two, without the space at the end.
         let tabs_width = labels.iter().map(Line::width).sum::<usize>() + labels.len() - 2;
         let tabs = Tabs::new(labels)
@@ -388,7 +400,9 @@ impl App {
     /// Draws the message in the status line, or the key hints when there is none.
     fn draw_status(&self, frame: &mut Frame, area: Rect) {
         let Some((message, error)) = &self.message else {
-            frame.render_widget(self.texts.key_hints, area);
+            let max_width = usize::from(area.width - 1);
+            let line = hints::hints_line(self.texts.key_hints, &self.hints(), max_width);
+            frame.render_widget(line, area);
             return;
         };
         let message = cut(message, usize::from(area.width - 1));
@@ -402,6 +416,8 @@ impl App {
     }
 
     fn draw_content(&mut self, frame: &mut Frame, area: Rect) {
+        // The rows of an empty view hold no item, so clicks on them find none.
+        self.hits.list = panel("", self.theme).inner(area);
         if self.tab == PODCASTS && !self.library.podcasts.is_empty() {
             self.draw_podcasts(frame, area);
             return;
@@ -418,9 +434,9 @@ impl App {
             self.draw_downloads(frame, area);
             return;
         }
-        let (title, text) = tabs(self.texts)[self.tab];
+        let (title, text, guide) = tabs(self.texts)[self.tab];
         let panel = panel(title, self.theme);
-        frame.render_widget(Paragraph::new(text).block(panel), area);
+        frame.render_widget(Paragraph::new(guided(text, guide)).block(panel), area);
     }
 
     fn draw_open_dialog(&mut self, frame: &mut Frame) {
@@ -477,14 +493,28 @@ impl App {
     }
 }
 
-/// The title of each tab and its text while it is empty, in the order of the keys `1` to `4`.
-fn tabs(texts: &Texts) -> [(&'static str, &'static str); TAB_COUNT] {
+/// The title of each tab, its text while it is empty and what to do first then, in the order of
+/// the keys `1` to `4`.
+fn tabs(texts: &Texts) -> [(&'static str, &'static str, &'static str); TAB_COUNT] {
     [
-        (texts.podcasts, texts.no_podcasts),
-        (texts.my_lists, texts.no_lists),
-        (texts.youtube_music, texts.no_tracks),
-        (texts.downloads, texts.no_downloads),
+        (texts.podcasts, texts.no_podcasts, texts.podcasts_guide),
+        (texts.my_lists, texts.no_lists, texts.lists_guide),
+        (texts.youtube_music, texts.no_tracks, texts.tracks_guide),
+        (texts.downloads, texts.no_downloads, texts.downloads_guide),
     ]
+}
+
+/// The text of an empty view: `text` on its first row and `guide` on its third (easy-controls FR-5).
+fn guided(text: &str, guide: &str) -> String {
+    format!("{text}\n\n{guide}")
+}
+
+impl App {
+    /// The number of list rows that the content panel shows, which a page key moves by.
+    fn page(&self) -> usize {
+        // The tab bar, the player panel, the status line and the borders of the content panel.
+        usize::from(self.size.height.saturating_sub(7))
+    }
 }
 
 fn is_too_small(size: Size) -> bool {

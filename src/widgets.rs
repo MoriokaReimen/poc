@@ -94,7 +94,7 @@ fn blank_covered_characters(frame: &mut Frame, area: Rect) {
 }
 
 /// The cells that ratatui fills with `text`. `Span::width` differs, for example for Arabic ligatures.
-fn width(text: &str) -> usize {
+pub(crate) fn width(text: &str) -> usize {
     let span = Span::raw(text);
     let widths = graphemes(&span).into_iter().map(CellWidth::cell_width);
     widths.map(usize::from).sum()
@@ -204,15 +204,38 @@ pub(crate) fn spread(left: &str, right: &str, row_width: usize) -> String {
     format!("{left}{gap}{right}")
 }
 
-/// Moves the selection of a list with `count` items when `code` is a key for that.
-pub(crate) fn move_selection(list: &mut ListState, count: usize, code: KeyCode) {
+/// Moves the selection of a list with `count` items, of which `page` rows are visible, when
+/// `code` is a key for that (see [`next_selection`]).
+pub(crate) fn move_selection(list: &mut ListState, count: usize, page: usize, code: KeyCode) {
     let selected = list.selected().unwrap_or(0);
-    let selected = match code {
-        KeyCode::Char('j') | KeyCode::Down => (selected + 1).min(count.saturating_sub(1)),
+    if let Some(selected) = next_selection(selected, count, page, code) {
+        list.select(Some(selected));
+    }
+}
+
+/// Returns the selection after `code` in a list of `count` items, of which `page` rows are
+/// visible, or `None` when `code` is no key that moves the selection.
+///
+/// `j`/`Down` and `k`/`Up` move by one item, `PageDown` and `PageUp` by `page` items
+/// (easy-controls FR-6), `Home` and `End` go to the first and the last item (FR-7). The selection
+/// stops at the first and the last item (C-5); an empty list keeps 0.
+pub(crate) fn next_selection(
+    selected: usize,
+    count: usize,
+    page: usize,
+    code: KeyCode,
+) -> Option<usize> {
+    let last = count.saturating_sub(1);
+    let target = match code {
+        KeyCode::Char('j') | KeyCode::Down => selected.saturating_add(1),
         KeyCode::Char('k') | KeyCode::Up => selected.saturating_sub(1),
-        _ => return,
+        KeyCode::PageDown => selected.saturating_add(page),
+        KeyCode::PageUp => selected.saturating_sub(page),
+        KeyCode::Home => 0,
+        KeyCode::End => last,
+        _ => return None,
     };
-    list.select(Some(selected));
+    Some(target.min(last))
 }
 
 /// Selects the row at `index`, or the last one when the list has only `count` rows.
@@ -223,6 +246,81 @@ pub(crate) fn select_up_to(list: &mut ListState, index: usize, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where a list of 40 items with 17 visible rows goes from each start.
+    #[test]
+    fn easy_controls_fr_6_page_keys_move_by_the_visible_rows() {
+        for (selected, code, expected) in [
+            (0, KeyCode::PageDown, 17),
+            (17, KeyCode::PageDown, 34),
+            (34, KeyCode::PageDown, 39),
+            (39, KeyCode::PageDown, 39),
+            (39, KeyCode::PageUp, 22),
+            (22, KeyCode::PageUp, 5),
+            (5, KeyCode::PageUp, 0),
+            (0, KeyCode::PageUp, 0),
+        ] {
+            assert_eq!(
+                next_selection(selected, 40, 17, code),
+                Some(expected),
+                "{code:?} from {selected}"
+            );
+        }
+    }
+
+    #[test]
+    fn easy_controls_fr_6_page_larger_than_the_list_stops_at_its_ends() {
+        assert_eq!(next_selection(0, 3, 17, KeyCode::PageDown), Some(2));
+        assert_eq!(next_selection(2, 3, 17, KeyCode::PageUp), Some(0));
+        assert_eq!(next_selection(1, 3, 1, KeyCode::PageDown), Some(2));
+        assert_eq!(next_selection(1, 3, 1, KeyCode::PageUp), Some(0));
+        assert_eq!(next_selection(0, 1, 17, KeyCode::PageDown), Some(0));
+    }
+
+    #[test]
+    fn easy_controls_fr_7_home_and_end_go_to_the_first_and_the_last_item() {
+        for selected in [0, 7, 39] {
+            assert_eq!(next_selection(selected, 40, 17, KeyCode::Home), Some(0));
+            assert_eq!(next_selection(selected, 40, 17, KeyCode::End), Some(39));
+        }
+    }
+
+    #[test]
+    fn easy_controls_every_move_in_an_empty_list_keeps_0() {
+        for code in [
+            KeyCode::Char('j'),
+            KeyCode::Down,
+            KeyCode::Char('k'),
+            KeyCode::Up,
+            KeyCode::PageDown,
+            KeyCode::PageUp,
+            KeyCode::Home,
+            KeyCode::End,
+        ] {
+            assert_eq!(next_selection(0, 0, 17, code), Some(0), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn c_5_single_steps_stop_at_the_ends() {
+        assert_eq!(next_selection(0, 3, 17, KeyCode::Char('j')), Some(1));
+        assert_eq!(next_selection(2, 3, 17, KeyCode::Down), Some(2));
+        assert_eq!(next_selection(2, 3, 17, KeyCode::Char('k')), Some(1));
+        assert_eq!(next_selection(0, 3, 17, KeyCode::Up), Some(0));
+    }
+
+    #[test]
+    fn easy_controls_other_keys_do_not_move_the_selection() {
+        for code in [
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Char('J'),
+            KeyCode::Char(' '),
+        ] {
+            assert_eq!(next_selection(1, 3, 17, code), None, "{code:?}");
+        }
+    }
 
     #[test]
     fn c_26_each_control_character_becomes_a_space() {

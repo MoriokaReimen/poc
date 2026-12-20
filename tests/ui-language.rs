@@ -76,9 +76,11 @@ fn assert_auto(locale: [Option<&str>; 3], status: &str) {
     assert_eq!(rows(&screen(config, 80, ""))[23], status, "{locale:?}");
 }
 
-const STATUS_EN: &str = " ? Help  q Quit";
-const STATUS_JA: &str = " ? ヘルプ  q 終了";
-const STATUS_ZH_CN: &str = " ? 帮助  q 退出";
+// The status line of the start screen, with the hint of the Podcasts tab without podcasts
+// (easy-controls FR-2).
+const STATUS_EN: &str = " ? Help  q Quit  a Add";
+const STATUS_JA: &str = " ? ヘルプ  q 終了  a 追加";
+const STATUS_ZH_CN: &str = " ? 帮助  q 退出  a 添加";
 
 #[test]
 fn ac_1_japanese_start_screen() {

@@ -10,21 +10,25 @@ use poc::{Action, App, Config, Episode, Event, ItemState, Library, Podcast, Them
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::{Buffer, CellWidth};
-use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{
+    Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
+};
 use ratatui::layout::Size;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
-/// `specs/volume-control/main-80x24.txt`, which replaces `specs/app-shell/main-80x24.txt`.
+/// `specs/easy-controls/main-80x24.txt`, which replaces `specs/volume-control/main-80x24.txt`
+/// and with it `specs/app-shell/main-80x24.txt`.
 pub const MAIN: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/specs/volume-control/main-80x24.txt"
+    "/specs/easy-controls/main-80x24.txt"
 ));
-/// `specs/volume-control/help-80x24.txt`, which replaces
-/// `specs/feed-subscription/help-80x24.txt`.
+/// `specs/easy-controls/help-80x24.txt`, which replaces `specs/volume-control/help-80x24.txt`
+/// and with it `specs/feed-subscription/help-80x24.txt`.
 pub const HELP: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/specs/volume-control/help-80x24.txt"
+    "/specs/easy-controls/help-80x24.txt"
 ));
 
 pub const TAB: Event = press(KeyCode::Tab);
@@ -43,6 +47,32 @@ pub const fn press(code: KeyCode) -> Event {
 
 pub const fn key(c: char) -> Event {
     press(KeyCode::Char(c))
+}
+
+/// `Shift+Tab` as crossterm reports it.
+pub const SHIFT_TAB: Event = Event::Terminal(TerminalEvent::Key(KeyEvent::new(
+    KeyCode::BackTab,
+    KeyModifiers::SHIFT,
+)));
+
+/// A mouse event of `kind` on the cell at `column` and `row`, both counted from 1 as in the specs.
+pub const fn mouse(kind: MouseEventKind, column: u16, row: u16) -> Event {
+    Event::Terminal(TerminalEvent::Mouse(MouseEvent {
+        kind,
+        column: column - 1,
+        row: row - 1,
+        modifiers: KeyModifiers::NONE,
+    }))
+}
+
+/// One step of the mouse wheel down, over the cell at `column` and `row`, counted from 1.
+pub const fn wheel_down(column: u16, row: u16) -> Event {
+    mouse(MouseEventKind::ScrollDown, column, row)
+}
+
+/// One step of the mouse wheel up, over the cell at `column` and `row`, counted from 1.
+pub const fn wheel_up(column: u16, row: u16) -> Event {
+    mouse(MouseEventKind::ScrollUp, column, row)
 }
 
 /// The rows of a fixture with a whole 80x24 screen, without spaces at the end.
@@ -141,6 +171,41 @@ impl Tui {
     #[track_caller]
     pub fn type_text(&mut self, text: &str) -> Vec<Action> {
         text.chars().flat_map(|c| self.send(key(c))).collect()
+    }
+
+    /// Clicks with `button` on the cell at `column` and `row`, counted from 1: the button goes
+    /// down and up again, as a terminal reports a click. Returns the actions of both events.
+    #[track_caller]
+    pub fn click_with(&mut self, button: MouseButton, column: u16, row: u16) -> Vec<Action> {
+        let mut actions = self.send(mouse(MouseEventKind::Down(button), column, row));
+        actions.extend(self.send(mouse(MouseEventKind::Up(button), column, row)));
+        actions
+    }
+
+    /// A left click, see [`Tui::click_with`].
+    #[track_caller]
+    pub fn click(&mut self, column: u16, row: u16) -> Vec<Action> {
+        self.click_with(MouseButton::Left, column, row)
+    }
+
+    /// The column, counted from 1, of the first cell of `text` in `row`, as the screen shows it.
+    #[track_caller]
+    pub fn find(&self, row: u16, text: &str) -> u16 {
+        let buffer = self.buffer();
+        let mut shown = String::new();
+        let mut starts = Vec::new();
+        let mut x = 0;
+        while x < buffer.area.width {
+            let symbol = buffer[(x, row - 1)].symbol();
+            starts.push((shown.len(), x + 1));
+            shown.push_str(symbol);
+            x += cells(symbol).max(1) as u16;
+        }
+        let index = shown
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} is not in row {row}: {shown:?}"));
+        let (_, column) = starts.iter().rfind(|&&(start, _)| start <= index).unwrap();
+        *column
     }
 
     pub fn resize(&mut self, width: u16, height: u16) {

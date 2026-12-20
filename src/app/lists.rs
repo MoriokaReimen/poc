@@ -7,7 +7,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{List as Rows, ListState, Paragraph};
 
 use super::downloads::item_row;
-use super::{App, Dialog, Input};
+use super::{App, Dialog, Input, guided};
 use crate::text::Texts;
 use crate::widgets::{
     PANEL_MARGIN, clean, cut, draw_dialog, list, list_row, move_selection, panel, select_up_to,
@@ -16,6 +16,8 @@ use crate::{Action, ItemKey, List, Theme};
 
 /// The size of the dialog that adds an item to a list.
 const CHOICE_SIZE: Size = Size::new(60, 12);
+/// The rows of the dialog that show lists: all but the borders and the row of the keys.
+const CHOICE_ROWS: usize = (CHOICE_SIZE.height - 3) as usize;
 
 impl App {
     /// The list that is selected in the overview. It is also the one that is shown when open.
@@ -50,7 +52,10 @@ impl App {
             (KeyCode::Enter, Some(_)) => {
                 self.items = Some(ListState::default().with_selected(Some(0)));
             }
-            _ => move_selection(&mut self.lists, self.library.lists.len(), code),
+            _ => {
+                let page = self.page();
+                move_selection(&mut self.lists, self.library.lists.len(), page, code);
+            }
         }
         Vec::new()
     }
@@ -75,8 +80,9 @@ impl App {
             KeyCode::Char('K') => return self.move_item(-1),
             _ => {
                 let count = self.selected_list().map_or(0, |list| list.items.len());
+                let page = self.page();
                 if let Some(items) = &mut self.items {
-                    move_selection(items, count, code);
+                    move_selection(items, count, page, code);
                 }
             }
         }
@@ -193,7 +199,7 @@ impl App {
                 self.dialog = None;
                 return self.add_to_list(item, index);
             }
-            _ => move_selection(selection, self.library.lists.len(), code),
+            _ => move_selection(selection, self.library.lists.len(), CHOICE_ROWS, code),
         }
         Vec::new()
     }
@@ -226,7 +232,8 @@ impl App {
         };
         let title = cut(&clean(&open.name), text_width);
         if open.items.is_empty() {
-            let text = Paragraph::new(self.texts.empty_list);
+            let text = guided(self.texts.empty_list, self.texts.list_items_guide);
+            let text = Paragraph::new(text);
             frame.render_widget(text.block(panel(&title, theme)), area);
             return;
         }
@@ -260,8 +267,7 @@ pub(super) fn draw_choice(
     theme: Theme,
 ) {
     // The keys are in the last row, below the lists.
-    let rows_above = usize::from(CHOICE_SIZE.height - 3);
-    let text = "\n".repeat(rows_above) + texts.choose_list_keys;
+    let text = "\n".repeat(CHOICE_ROWS) + texts.choose_list_keys;
     let mut area = draw_dialog(frame, CHOICE_SIZE, texts.choose_list, &text, theme);
     area.height -= 1;
     let rows = Rows::new(overview(lists, usize::from(area.width)));
