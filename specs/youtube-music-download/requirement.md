@@ -29,12 +29,13 @@ The user may only download what they have the right to download. POC does not by
 - FR-9: POC starts `yt-dlp` from `PATH` without a shell, ignores the user's `yt-dlp` configuration, and allows Deno and Node as JavaScript runtimes.
 - FR-10: Without `yt-dlp` the reason is `yt-dlp is not installed, see https://github.com/yt-dlp/yt-dlp/wiki/Installation`. Every other part of POC works.
 - FR-11: When `yt-dlp` fails, the reason is its last line that starts with `ERROR:`, without `ERROR: ` and without a leading `[...] <id>: `. If there is no such line, it is `yt-dlp exited with <code>`.
+- FR-16: POC stops `yt-dlp` and uses the reason `yt-dlp timed out` when a download has no output for 3 minutes at its start or for 30 seconds later, or when loading titles takes more than 5 minutes.
 - FR-12: Cancelling a download, quitting, and a signal (C-21) also stop the `yt-dlp` processes that POC started.
 
 ### Using tracks
 - FR-13: The tab shows one row per track: its title, and its state as right-hand text.
 - FR-14: `Enter`, `p` and `d` work on a track as on an episode, here, in the Downloads tab and in a my list. Position and played time are kept as for episodes.
-- FR-15: `x` on a track asks `Remove "<title>"?` in a dialog with the title `Remove track`. Confirming cancels its download, deletes its file and removes the track. A track that is in a my list keeps its file and stays in that list, as in `my-list` FR-17 and FR-18.
+- FR-15: `x` on a track asks `Remove "<title>"?` in a dialog with the title `Remove track`. Confirming cancels its download, deletes its file, removes the track and shows `Removed: <title>`. A track that is in a my list keeps its file and stays in that list, as in `my-list` FR-17 and FR-18.
 
 ## File format
 `library.json` has `"tracks": [{"id": "<video id>", "title": "..."}]`, with the same optional keys as an episode.
@@ -49,6 +50,7 @@ The user may only download what they have the right to download. POC does not by
 | `Remove track` | `曲を削除` | `删除曲目` |
 | `yt-dlp is not installed, see <url>` | `yt-dlpがインストールされていません: <url>` | `未安装 yt-dlp，请参阅 <url>` |
 | `yt-dlp exited with <code>` | `yt-dlpが終了コード<code>で終了しました` | `yt-dlp 已退出，代码 <code>` |
+| `yt-dlp timed out` | `yt-dlpが応答しません` | `yt-dlp 超时` |
 
 ## Acceptance Criteria
 The library is empty, the YouTube Music tab is open and the terminal is 80x24, unless stated. In AC-1 to AC-8 loads and downloads are fakes. AC-9 to AC-13 use the real code that starts `yt-dlp`, with a small shell script as `yt-dlp` in a temporary directory that is passed in or is the only entry added to `PATH`.
