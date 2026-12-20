@@ -22,6 +22,34 @@ pub struct Config {
     pub language: Language,
     /// The table `[download]`.
     pub download: DownloadConfig,
+    /// The table `[update]`.
+    pub update: UpdateConfig,
+}
+
+/// The settings for checking the feeds for new episodes.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateConfig {
+    /// The key `on_startup`: whether the feeds are checked when the app starts.
+    pub on_startup: bool,
+    /// The key `interval_minutes`: the time from the start of a check to the next one, from 0 to
+    /// 10080. With 0, no check starts by time.
+    #[serde(deserialize_with = "interval_minutes")]
+    pub interval_minutes: u64,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            on_startup: true,
+            interval_minutes: 60,
+        }
+    }
+}
+
+/// Reads [`UpdateConfig::interval_minutes`].
+fn interval_minutes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    whole_number(deserializer, "interval_minutes", 0..=10080)
 }
 
 /// The settings for downloads.
@@ -290,6 +318,38 @@ mod tests {
         assert_eq!(error.line, 2);
         let start = "unknown field `paralel`, expected ";
         assert!(error.reason.starts_with(start), "{}", error.reason);
+    }
+
+    /// The table `[update]` of the file `text`, as `on_startup` and `interval_minutes`.
+    fn update(text: &str) -> (bool, u64) {
+        let UpdateConfig {
+            on_startup,
+            interval_minutes,
+        } = Config::parse(text).unwrap().update;
+        (on_startup, interval_minutes)
+    }
+
+    #[test]
+    fn feed_update_check_defaults_are_at_startup_and_every_60_minutes() {
+        for text in ["", "[update]", " \r\n[update]\r\n", "theme = \"light\"\n"] {
+            assert_eq!(update(text), (true, 60), "{text:?}");
+        }
+        assert_eq!(Config::default(), Config::parse("").unwrap());
+    }
+
+    #[test]
+    fn feed_update_check_one_key_leaves_the_other_at_its_default() {
+        assert_eq!(update("[update]\non_startup = false"), (false, 60));
+        assert_eq!(update("[update]\r\ninterval_minutes = 0\r\n"), (true, 0));
+        assert_eq!(update("update.interval_minutes = 10080\n"), (true, 10080));
+    }
+
+    #[test]
+    fn feed_update_check_ac_13_interval_out_of_range_is_a_mistake() {
+        for value in ["-1", "10081", "20000", "9223372036854775807"] {
+            let text = format!("[update]\non_startup = true\ninterval_minutes = {value}\n");
+            assert_mistake(&text, 3, "interval_minutes must be 0 to 10080");
+        }
     }
 
     /// The check names the key and the range that it is given, so that other settings can use it.

@@ -18,6 +18,7 @@ mod worker;
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::ops::ControlFlow;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use ratatui::crossterm::event;
@@ -29,7 +30,7 @@ pub use audio::{
     AudioOutput, AudioPlayer, AudioSource, CHANNELS, PlayError, PlaybackCommand, SAMPLE_RATE,
     Samples,
 };
-pub use config::{Config, ConfigError, DownloadConfig, Language, Theme};
+pub use config::{Config, ConfigError, DownloadConfig, Language, Theme, UpdateConfig};
 pub use download::{DownloadError, DownloadedFile, download};
 pub use feed::{LoadError, load_feed, parse_feed};
 pub use files::{
@@ -51,6 +52,21 @@ pub enum Event {
         /// The URL of the action.
         url: String,
         /// The podcast to add, or why there is none.
+        result: Result<Podcast, LoadError>,
+    },
+    /// The time since the start of the program, from a clock that never goes back. Changes of the
+    /// system time have no effect on it.
+    ///
+    /// The first one comes at the start with a time of 0 and starts the check at startup. Later
+    /// ones come often enough for an interval in minutes, with gaps of any length while the
+    /// computer sleeps.
+    Tick(Duration),
+    /// [`Action::CheckFeed`] has ended. Each one is answered exactly once, also when its podcast
+    /// was removed in the meantime.
+    FeedChecked {
+        /// The ID of the action.
+        id: u64,
+        /// The podcast as the feed has it now, or why it cannot be loaded.
         result: Result<Podcast, LoadError>,
     },
     /// [`Action::SaveLibrary`] failed with this reason.
@@ -151,7 +167,7 @@ pub trait Screen {
 /// Runs `app` until the user quits, or a signal or an error ends it, and returns the exit code.
 ///
 /// Draws on `screen` at the start and after each event from `next_event`, which blocks until an
-/// event arrives. `screen` is restored exactly once, also after an error. Only then is an error
+/// event arrives. Only [`Event::Tick`] never changes the screen, so nothing is drawn after it. `screen` is restored exactly once, also after an error. Only then is an error
 /// written to `err`, as one line `poc: <message>`.
 ///
 /// `worker` gets the actions of the app, also those of its last event, and is always finished
@@ -196,9 +212,13 @@ fn event_loop(
     worker: &mut impl Worker,
     mut next_event: impl FnMut() -> io::Result<Event>,
 ) -> io::Result<Option<Signal>> {
+    let mut changed = true;
     loop {
-        screen.draw(app)?;
+        if changed {
+            screen.draw(app)?;
+        }
         let event = next_event()?;
+        changed = !matches!(event, Event::Tick(_));
         let signal = match event {
             Event::Signal(signal) => Some(signal),
             _ => None,

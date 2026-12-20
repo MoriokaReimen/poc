@@ -709,6 +709,20 @@ fn fr_15_list_of_items_that_all_fail_ends() {
     poc.assert_silent();
 }
 
+/// Every other item would fail too.
+#[test]
+fn fr_15_missing_or_stopped_audio_device_ends_the_playing_list() {
+    for (error, reason) in [
+        (PlayError::NoDevice, "no audio device"),
+        (PlayError::DeviceStopped, "the audio device has stopped"),
+    ] {
+        let (mut poc, e1) = playing(list_m(), 1);
+        poc.send(play_failed(e1, error));
+        poc.assert_status(&format!("Cannot play E1: {reason}"));
+        poc.assert_silent();
+    }
+}
+
 #[test]
 fn fr_16_removing_the_playing_list_ends_it() {
     let (mut poc, e1) = playing(list_m(), 1);

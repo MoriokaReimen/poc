@@ -240,7 +240,7 @@ impl App {
                 None => self.state_text(&item),
             };
             let right = right.unwrap_or_default();
-            list_row(false, &clean(item.title), &right, text_width)
+            list_row(item.state.new, &clean(item.title), &right, text_width)
         });
         let list = list(self.texts.downloads, rows.collect(), self.theme.accent());
         frame.render_stateful_widget(list, area, &mut self.downloads);

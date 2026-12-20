@@ -103,6 +103,11 @@ pub(crate) struct Texts {
     pub(crate) already_in: fn(&str) -> String,
     pub(crate) empty_list: &'static str,
     pub(crate) choose_list_keys: &'static str,
+    pub(crate) checking_for_updates: &'static str,
+    /// Takes the number of new episodes.
+    pub(crate) new_episodes: fn(usize) -> String,
+    /// Takes a title and a reason.
+    pub(crate) cannot_update: fn(&str, &str) -> String,
     /// Takes the size of the terminal and the smallest supported size.
     pub(crate) too_small: fn(Size, Size) -> String,
 }
@@ -180,6 +185,9 @@ const EN: Texts = Texts {
     already_in: |name| format!("Already in {name}"),
     empty_list: "This list is empty",
     choose_list_keys: "Enter: Add  Esc: Cancel",
+    checking_for_updates: "Checking for updates",
+    new_episodes: |count| format!("New episodes: {count}"),
+    cannot_update: |title, reason| format!("Cannot update {title}: {reason}"),
     too_small: |size, min| format!("Terminal too small: {size} (need {min})"),
 };
 
@@ -258,6 +266,9 @@ const JA: Texts = Texts {
     already_in: |name| format!("すでに入っています: {name}"),
     empty_list: "このリストは空です",
     choose_list_keys: "Enter: 追加  Esc: キャンセル",
+    checking_for_updates: "更新を確認しています",
+    new_episodes: |count| format!("新しいエピソード: {count}"),
+    cannot_update: |title, reason| format!("更新できません: {title}: {reason}"),
     too_small: |size, min| format!("端末が小さすぎます: {size} ({min} が必要)"),
 };
 
@@ -334,6 +345,9 @@ const ZH_CN: Texts = Texts {
     already_in: |name| format!("已在列表中: {name}"),
     empty_list: "此列表为空",
     choose_list_keys: "Enter: 添加  Esc: 取消",
+    checking_for_updates: "正在检查更新",
+    new_episodes: |count| format!("新节目: {count}"),
+    cannot_update: |title, reason| format!("无法更新 {title}: {reason}"),
     too_small: |size, min| format!("终端太小: {size} (需要 {min})"),
 };
 

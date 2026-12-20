@@ -1,6 +1,7 @@
 //! The library: the subscribed podcasts with their episodes, as `library.json` keeps them.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::mem;
 
 use chrono::{DateTime, Utc};
@@ -94,10 +95,17 @@ pub struct ItemState {
     /// When the item was last played to its end.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub played_at: Option<DateTime<Utc>>,
+    /// Whether a check for updates found the item, and the user has not seen or played it since.
+    #[serde(skip_serializing_if = "is_false")]
+    pub new: bool,
 }
 
 fn is_zero(number: &u64) -> bool {
     *number == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl ItemState {
@@ -201,16 +209,41 @@ impl Library {
     pub(crate) fn add_podcast(&mut self, mut podcast: Podcast) {
         let index = self.kept_podcasts.iter().position(|p| p.url == podcast.url);
         let kept = index.map(|index| self.kept_podcasts.remove(index));
-        let episodes = &mut podcast.episodes;
-        for old in kept.into_iter().flat_map(|podcast| podcast.episodes) {
-            match episodes.iter_mut().find(|new| new.id == old.id) {
-                Some(new) => new.state = old.state,
-                None => episodes.push(old),
-            }
-        }
-        // The sort keeps the feed order of equal dates, and `None` is the smallest.
-        episodes.sort_by_key(|episode| Reverse(episode.published));
+        let known = kept.map_or_else(Vec::new, |podcast| podcast.episodes);
+        merge_episodes(&mut podcast.episodes, known);
         self.podcasts.push(podcast);
+    }
+
+    /// Updates the subscribed podcast with the URL of `feed`, which a check has just loaded.
+    ///
+    /// Episodes with a new ID are added and marked as new. Known ones get the title, the date and
+    /// the audio URL of the feed, and keep their state. Those that the feed no longer has stay. The
+    /// order is the one of [`Podcast::episodes`]. The title is updated too, unless the feed has
+    /// none, so that its title is empty or its URL.
+    ///
+    /// Returns the number of added episodes, or `None` when nothing has changed, also because no
+    /// such podcast is subscribed. Kept podcasts are never changed.
+    pub(crate) fn merge_feed(&mut self, feed: Podcast) -> Option<usize> {
+        let mut podcasts = self.podcasts.iter_mut();
+        let podcast = podcasts.find(|podcast| podcast.url == feed.url)?;
+        let has_title = !feed.title.is_empty() && feed.title != feed.url;
+        let title = if has_title {
+            &feed.title
+        } else {
+            &podcast.title
+        };
+        let title = title.clone();
+        let mut episodes = feed.episodes;
+        for episode in &mut episodes {
+            episode.state.new = true;
+        }
+        let added = merge_episodes(&mut episodes, podcast.episodes.clone());
+        if title == podcast.title && episodes == podcast.episodes {
+            return None;
+        }
+        podcast.title = title;
+        podcast.episodes = episodes;
+        Some(added)
     }
 
     /// Splits `podcast` into one with its episodes that are in a list, and one with the others.
@@ -255,7 +288,7 @@ impl Library {
     /// Reads a library from `text`, the content of `library.json`.
     ///
     /// Unknown keys are ignored, and missing optional keys get their defaults. Items of a list that
-    /// are not in the library are left out.
+    /// are not in the library or that the list already has are left out.
     ///
     /// # Errors
     /// Returns the reason in English: `unsupported version <n>` when `version` is not 1, whatever
@@ -269,7 +302,11 @@ impl Library {
         let mut library: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
         let mut lists = mem::take(&mut library.lists);
         for list in &mut lists {
-            list.items.retain(|item| library.item(item).is_some());
+            for item in mem::take(&mut list.items) {
+                if library.item(&item).is_some() && !list.items.contains(&item) {
+                    list.items.push(item);
+                }
+            }
         }
         library.lists = lists;
         Ok(library)
@@ -286,6 +323,24 @@ impl Library {
         // Only maps with keys that are not strings and failing `Serialize` impls give an error.
         serde_json::to_string_pretty(&content).expect("the library has only string keys")
     }
+}
+
+/// Adds the `known` episodes to `episodes`, which come from the feed, in the order of
+/// [`Podcast::episodes`]. Of an episode in both, only the state of the known one is kept.
+///
+/// Returns how many of `episodes` were not known.
+fn merge_episodes(episodes: &mut Vec<Episode>, known: Vec<Episode>) -> usize {
+    let ids = episodes.iter().map(|episode| episode.id.clone());
+    let mut unknown: HashMap<String, usize> = ids.zip(0..).collect();
+    for old in known {
+        match unknown.remove(&old.id) {
+            Some(index) => episodes[index].state = old.state,
+            None => episodes.push(old),
+        }
+    }
+    // The sort keeps the feed order of equal dates, and `None` is the smallest.
+    episodes.sort_by_key(|episode| Reverse(episode.published));
+    unknown.len()
 }
 
 #[cfg(test)]
@@ -646,5 +701,120 @@ mod tests {
         library.add_podcast(fresh(podcast("c", &["1"])));
         assert_eq!(library.kept_podcasts, with_kept().kept_podcasts);
         assert_eq!(library.podcasts[1], fresh(podcast("c", &["1"])));
+    }
+
+    /// `feed-update-check`: an episode that is not new has no key.
+    #[test]
+    fn feed_update_check_file_format_is_the_one_of_the_spec() {
+        let mut library = library();
+        assert_eq!(library.to_json().matches("\"new\"").count(), 0);
+        library.podcasts[0].episodes[0].state.new = true;
+        let mut expected = example();
+        expected["podcasts"][0]["episodes"][0]["new"] = json!(true);
+
+        let text = library.to_json();
+
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+        assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    /// The titles of the episodes of the first podcast, each with whether it is new.
+    fn marks(library: &Library) -> Vec<(&str, bool)> {
+        let episodes = library.podcasts[0].episodes.iter();
+        episodes.map(|e| (e.title.as_str(), e.state.new)).collect()
+    }
+
+    #[test]
+    fn feed_update_check_fr_4_unknown_episodes_are_added_by_date_and_marked() {
+        let mut library = Library {
+            podcasts: vec![only(podcast("a", &["1", "2", "3"]), &["2"])],
+            ..Library::default()
+        };
+        let feed = fresh(podcast("a", &["1", "2", "3"]));
+        assert_eq!(library.merge_feed(feed), Some(2));
+        assert_eq!(marks(&library), [("1", true), ("2", false), ("3", true)]);
+        let state = &library.podcasts[0].episodes[1].state;
+        assert_eq!(state.file.as_deref(), Some("a-2"));
+    }
+
+    #[test]
+    fn feed_update_check_fr_4_episodes_without_a_date_come_last_in_feed_order() {
+        let undated = |mut podcast: Podcast| {
+            for episode in &mut podcast.episodes[1..] {
+                episode.published = None;
+            }
+            podcast
+        };
+        let mut library = Library {
+            podcasts: vec![undated(podcast("a", &["1", "3"]))],
+            ..Library::default()
+        };
+        let feed = fresh(undated(podcast("a", &["1", "2", "3"])));
+        assert_eq!(library.merge_feed(feed), Some(1));
+        assert_eq!(marks(&library), [("1", false), ("2", true), ("3", false)]);
+    }
+
+    /// The file, the position, the played time and the mark stay.
+    #[test]
+    fn feed_update_check_fr_5_known_episode_is_updated_and_keeps_its_state() {
+        let mut library = with_lists();
+        let state = &mut library.podcasts[0].episodes[0].state;
+        state.new = true;
+        state.played_at = Some("2026-12-20T10:00:00Z".parse().unwrap());
+        let mut expected = library.clone();
+        let episodes = &mut expected.podcasts[0].episodes;
+        episodes[0].title = "fixed".to_owned();
+        episodes[0].audio_url = "https://a.example/new.mp3".to_owned();
+        episodes[0].published = Some("2026-11-01T08:00:00Z".parse().unwrap());
+        let feed = fresh(expected.podcasts[0].clone());
+        // It is now the oldest one.
+        expected.podcasts[0].episodes.rotate_left(1);
+
+        assert_eq!(library.merge_feed(feed), Some(0));
+        assert_eq!(library, expected);
+    }
+
+    #[test]
+    fn feed_update_check_fr_6_episodes_that_the_feed_lost_stay() {
+        let mut library = with_lists();
+        let feed = only(fresh(podcast("a", &["1", "2", "3"])), &["2"]);
+        assert_eq!(library.merge_feed(feed), None);
+        assert_eq!(library, with_lists());
+    }
+
+    #[test]
+    fn feed_update_check_fr_6_title_is_updated_unless_the_feed_has_none() {
+        let mut library = with_lists();
+        // `parse_feed` gives a feed without a title its URL.
+        for title in ["", "https://a.example"] {
+            let mut feed = fresh(podcast("a", &["1", "2", "3"]));
+            feed.title = title.to_owned();
+            assert_eq!(library.merge_feed(feed), None, "{title:?}");
+            assert_eq!(library, with_lists(), "{title:?}");
+        }
+        let mut feed = fresh(podcast("a", &["1", "2", "3"]));
+        feed.title = "New title".to_owned();
+        assert_eq!(library.merge_feed(feed), Some(0));
+        assert_eq!(library.podcasts[0].title, "New title");
+    }
+
+    /// Only subscribed podcasts are checked, so one that was removed is not added again.
+    #[test]
+    fn feed_update_check_fr_13_feed_of_a_removed_podcast_changes_nothing() {
+        let mut library = with_kept();
+        let feed = fresh(podcast("a", &["0", "1", "2", "3"]));
+        assert_eq!(library.merge_feed(feed), None);
+        assert_eq!(library, with_kept());
+    }
+
+    /// Such a list would repeat the item for ever.
+    #[test]
+    fn my_list_fr_8_second_reference_to_an_item_is_dropped_when_loading() {
+        let mut broken = with_lists();
+        broken.lists[0].items.insert(1, key("a", "3"));
+        broken.lists[0].items.push(key("a", "1"));
+        broken.lists[0].items.push(key("a", "3"));
+        // `1` is also in the other list, and stays in both.
+        assert_eq!(Library::parse(&broken.to_json()), Ok(with_lists()));
     }
 }
