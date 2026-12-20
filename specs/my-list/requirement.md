@@ -18,7 +18,7 @@ The My Lists tab holds lists that the user makes from any episodes. A list plays
 - FR-2: `a` in the list overview opens an input dialog with the title `New list`. `Enter` creates an empty list with that name and selects it. Spaces around the name are removed.
 - FR-3: `e` on a list opens an input dialog with the title `Rename list` that holds the current name. `Enter` renames the list.
 - FR-4: An empty name does nothing. A name that another list already has shows `List already exists: <name>` and keeps the dialog open.
-- FR-5: `x` on a list asks `Remove "<name>"?` in a dialog with the title `Remove list`. Confirming removes the list, but no files, and shows `Removed: <name>`.
+- FR-5: `x` on a list asks `Remove "<name>"?` in a dialog with the title `Remove list`. Confirming removes the list, but no files except those of FR-18, and shows `Removed: <name>`.
 
 ### Items
 - FR-6: `p` on an episode, in an episode list or in the Downloads tab, opens a dialog with the title `Add to list` that shows the lists. `Enter` adds the episode at the end of the selected list and shows `Added to <name>`. `Esc` closes the dialog.
@@ -37,7 +37,8 @@ The My Lists tab holds lists that the user makes from any episodes. A list plays
 
 ### Keeping files
 - FR-17: Removing a podcast keeps those of its episodes that are in a list, with their files. They stay in their lists and can be played and downloaded. The `<n>` of `episode-download` FR-13 counts only the files that will be deleted.
-- FR-18: When such an episode leaves its last list, its file is deleted too.
+- FR-18: When such an episode leaves its last list, also because the list is removed, its file is deleted too.
+- FR-20: Subscribing again to the feed of such an episode connects it with its podcast: it is listed once and keeps its file, position, played time and lists.
 - FR-19: Deleting a file in the Downloads tab (`episode-download` FR-12) also works for an item in a list. The item stays in the list as not downloaded.
 
 ## File format
