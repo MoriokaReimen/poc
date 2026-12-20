@@ -1,0 +1,98 @@
+---
+type: Contract
+title: App-wide contract
+description: Keys, screen layout, messages, files and exit codes that every feature follows.
+status: stable
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T11:02:25Z" }
+---
+
+# App-wide contract
+
+Every feature meets these rules as well as its own `requirement.md`. Rows and columns are counted from 1. `W` and `H` are the terminal width and height.
+
+## Keys
+
+- C-1: These keys have the same meaning everywhere. A key does nothing until the feature that owns it is implemented.
+
+| Key | Action | Owner |
+|---|---|---|
+| `1`, `2`, `3`, `4` | Go to that tab | `app-shell` |
+| `Tab` | Go to the next tab; from the last tab, go to the first | `app-shell` |
+| `?` | Open or close help | `app-shell` |
+| `Esc` | Close the dialog, or go back one level | `app-shell` |
+| `q` | Quit | `app-shell` |
+| `Ctrl+C` | Quit | `app-shell` |
+| `j` or `Down`, `k` or `Up` | Move the selection down, up | `feed-subscription` |
+| `Enter` | Open the selected item | `feed-subscription` |
+| `a` | Add a feed, list or YouTube URL, depending on the tab | `feed-subscription`, `my-list`, `youtube-music-download` |
+| `x` | Remove the selected item, after confirmation | `feed-subscription`, `my-list`, `youtube-music-download` |
+| `d` | Download the selected item | `episode-download` |
+| `Enter` on an episode or track | Play it; download it first if needed | `audio-playback` |
+| `Space` | Pause or resume | `audio-playback` |
+| `h` or `Left`, `l` or `Right` | Seek back 10 s, forward 30 s | `audio-playback` |
+| `-`, `+` | Volume down, up | `audio-playback` |
+| `<`, `>` | Speed down, up (0.5x to 2.0x) | `audio-playback` |
+| `p` | Add the selected item to a my list | `my-list` |
+| `J`, `K` | Move an item down, up inside a my list | `my-list` |
+| `r` | Check for updates now | `feed-update-check` |
+
+- C-2: While a dialog is open, only the keys of that dialog and `Ctrl+C` work. All other keys do nothing.
+- C-3: In a text input, every printable key is text, including `q` and `?`. `Enter` submits and `Esc` cancels.
+- C-4: In a confirmation dialog, `y` confirms; `n` and `Esc` cancel.
+- C-5: A list selection stops at the first and last item; it does not wrap around. The list scrolls so that the selected item is visible.
+
+## Screen
+
+- C-6: The screen has four areas:
+
+| Rows | Area |
+|---|---|
+| 1 | Tab bar |
+| 2 to `H`-4 | Content panel, with the name of the selected tab as its title |
+| `H`-3 to `H`-1 | Player panel, with the title `Player` |
+| `H` | Status line |
+
+- C-7: Panels and dialogs have a border with rounded corners (`╭ ╮ ╰ ╯`). One empty column separates the border from the text inside it, so panel text starts at column 3.
+- C-8: The smallest supported terminal is 80x24. In a smaller one, the only text on the screen is `Terminal too small: <W>x<H> (need 80x24)`, starting at row 1, column 1 and cut off at the right edge. Only `q` and `Ctrl+C` work there.
+- C-9: Resizing redraws the screen for the new size. The selected tab, the selection and an open dialog are kept.
+- C-10: The accent color is cyan. It is used for panel and dialog titles. The selected tab and the selected list item are shown in reversed video, so that color is never the only sign.
+
+## Text and messages
+
+- C-11: Text width is counted in terminal cells: a full-width character takes two. A full-width character is never cut in half.
+- C-12: A list item that is too wide for its row is cut and ends with `…`. Longer text, such as an episode description, wraps to the next row.
+- C-13: Specs state screen text in English. From `ui-language` on, every screen text also exists in Japanese and Simplified Chinese. Text written to stderr is always English.
+- C-14: The status line starts at column 2. It shows the key hints, or a message in their place. A message stays until the next key press or the next message.
+- C-15: An error message has the form `<what failed>: <reason>`.
+
+## Background work
+
+- C-16: Network, download and file work runs outside the UI thread. Keys keep working while a job is running.
+- C-17: A failed job shows one error message. It does not stop other jobs or the app.
+
+## Files
+
+- C-18: POC uses these files. The `XDG_*` variable replaces the default directory when it is set and not empty.
+
+| Purpose | Default path | Variable |
+|---|---|---|
+| Configuration | `~/.config/poc/config.toml` | `XDG_CONFIG_HOME` for `~/.config` |
+| Subscriptions, positions, my lists | `~/.local/share/poc/library.json` | `XDG_DATA_HOME` for `~/.local/share` |
+| Audio files | `~/.local/share/poc/media/` | `XDG_DATA_HOME` for `~/.local/share` |
+| Log | `~/.local/state/poc/poc.log` | `XDG_STATE_HOME` for `~/.local/state` |
+
+- C-19: A file that POC replaces or downloads is written under a temporary name in the same directory, then renamed. An interrupted write never damages the old file or looks finished.
+
+## Command line and exit
+
+- C-20: The program is named `poc` and takes no arguments.
+- C-21: Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | The user quit |
+| 1 | Startup or runtime error |
+| 2 | Wrong command-line arguments |
+
+- C-22: An error that ends the program writes one line to stderr: `poc: <message>`. Stdout stays empty.
+- C-23: On every exit, including an error or a panic, POC first restores the terminal (normal mode, main screen, visible cursor) and only then writes to stderr. It writes nothing to stdout or stderr while the TUI (text user interface) is active. A panic keeps Rust's own message and exit code 101.
