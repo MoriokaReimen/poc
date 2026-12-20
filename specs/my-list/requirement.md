@@ -32,7 +32,7 @@ The My Lists tab holds lists that the user makes from any episodes. A list plays
 ### Playing
 - FR-13: `Enter` on an item plays it as in `audio-playback` FR-1 and FR-2, and the list becomes the playing list.
 - FR-14: When an item of the playing list ends, the next item in the current order plays; it is downloaded first if needed. After the last item, or when the ended item is no longer in the list, the player is empty.
-- FR-15: When an item of the playing list cannot be downloaded or played, its error is shown and the next item follows. If another item is still playing then, it goes on, and the playing list continues after it as in FR-14.
+- FR-15: When an item of the playing list cannot be downloaded or played, its error is shown and the next item follows. If another item is still playing then, it goes on, and the playing list continues after it as in FR-14. When the reason is `no audio device` or `the audio device has stopped`, the playing list ends instead, because every other item would fail too.
 - FR-16: Playing something outside the list, or removing the playing list, ends the playing list. The current item goes on.
 
 ### Keeping files
