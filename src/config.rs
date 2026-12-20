@@ -14,6 +14,8 @@ use serde::Deserialize;
 pub struct Config {
     /// The key `theme`.
     pub theme: Theme,
+    /// The key `language`.
+    pub language: Language,
 }
 
 /// The color theme, which sets only the accent color.
@@ -33,6 +35,41 @@ impl Theme {
         match self {
             Self::Dark => Color::Cyan,
             Self::Light => Color::Blue,
+        }
+    }
+}
+
+/// The language of the screen texts.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// `"auto"`: the locale decides, see [`Language::resolve`]. Until then it counts as English.
+    #[default]
+    Auto,
+    /// `"en"`: English.
+    En,
+    /// `"ja"`: Japanese.
+    Ja,
+    /// `"zh-CN"`: Simplified Chinese.
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+}
+
+impl Language {
+    /// Replaces [`Language::Auto`] by the language of the locale, and returns others unchanged.
+    ///
+    /// `locale` holds the values of the environment variables `LC_ALL`, `LC_MESSAGES` and `LANG`,
+    /// in this order. The first one that is set and not empty decides: Japanese when it starts
+    /// with `ja`, Simplified Chinese when it starts with `zh`, and English otherwise.
+    pub fn resolve(self, locale: [Option<OsString>; 3]) -> Self {
+        if self != Self::Auto {
+            return self;
+        }
+        let value = locale.into_iter().flatten().find(|value| !value.is_empty());
+        match value.unwrap_or_default().as_encoded_bytes() {
+            [b'j', b'a', ..] => Self::Ja,
+            [b'z', b'h', ..] => Self::ZhCn,
+            _ => Self::En,
         }
     }
 }
@@ -151,6 +188,81 @@ mod tests {
         // Later features extend the list of known keys that follows.
         let start = "unknown field `thme`, expected ";
         assert!(error.reason.starts_with(start), "{}", error.reason);
+    }
+
+    /// The language of the file `text`.
+    fn language(text: &str) -> Language {
+        Config::parse(text).unwrap().language
+    }
+
+    /// What `auto` gives for these values of `LC_ALL`, `LC_MESSAGES` and `LANG`.
+    fn auto(locale: [Option<&str>; 3]) -> Language {
+        Language::Auto.resolve(locale.map(|value| value.map(Into::into)))
+    }
+
+    #[test]
+    fn ui_language_fr_1_language_is_read_with_any_line_ending() {
+        assert_eq!(language("language = \"auto\""), Language::Auto);
+        assert_eq!(language("language = \"en\"\n"), Language::En);
+        assert_eq!(language("# text\r\nlanguage = \"ja\"\r\n"), Language::Ja);
+        assert_eq!(language("language = \"zh-CN\"\n"), Language::ZhCn);
+    }
+
+    #[test]
+    fn ui_language_fr_1_default_is_auto() {
+        assert_eq!(language(""), Language::Auto);
+        assert_eq!(language("theme = \"light\""), Language::Auto);
+    }
+
+    #[test]
+    fn ui_language_fr_1_other_spellings_are_mistakes() {
+        for value in ["", " ", "JA", "zh", "zh-cn", "fr"] {
+            assert_mistake(
+                &format!("\nlanguage = \"{value}\""),
+                2,
+                &format!("unknown variant `{value}`, expected one of `auto`, `en`, `ja`, `zh-CN`"),
+            );
+        }
+    }
+
+    #[test]
+    fn ui_language_fr_2_first_variable_that_is_not_empty_decides() {
+        let (ja, zh) = (Some("ja_JP.UTF-8"), Some("zh_CN.UTF-8"));
+        assert_eq!(auto([ja, zh, zh]), Language::Ja);
+        assert_eq!(auto([None, ja, zh]), Language::Ja);
+        assert_eq!(auto([Some(""), Some(""), zh]), Language::ZhCn);
+        // These are set, so the later variables do not matter.
+        assert_eq!(auto([Some("C"), ja, ja]), Language::En);
+        assert_eq!(auto([Some(" "), ja, ja]), Language::En);
+    }
+
+    #[test]
+    fn ui_language_fr_2_only_the_start_of_the_value_counts() {
+        for (value, expected) in [
+            ("ja", Language::Ja),
+            ("zh", Language::ZhCn),
+            ("zh_TW.UTF-8", Language::ZhCn),
+            ("j", Language::En),
+            ("en_JP.ja", Language::En),
+        ] {
+            assert_eq!(auto([None, None, Some(value)]), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn ui_language_fr_2_without_a_locale_the_language_is_english() {
+        assert_eq!(auto([None, None, None]), Language::En);
+        assert_eq!(auto([Some(""), Some(""), Some("")]), Language::En);
+    }
+
+    #[test]
+    fn ui_language_fr_2_locale_does_not_change_a_chosen_language() {
+        for language in [Language::En, Language::Ja, Language::ZhCn] {
+            for value in ["ja_JP.UTF-8", "zh_CN.UTF-8", "C"] {
+                let locale = [Some(value.into()), None, None];
+                assert_eq!(language.resolve(locale), language, "{value}");
+            }
+        }
     }
 
     #[test]

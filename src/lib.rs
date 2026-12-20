@@ -4,6 +4,7 @@
 
 mod app;
 mod config;
+mod text;
 
 use std::fmt::Display;
 use std::io::{self, Write};
@@ -11,7 +12,7 @@ use std::io::{self, Write};
 use ratatui::crossterm::event;
 
 pub use app::App;
-pub use config::{Config, ConfigError, Theme};
+pub use config::{Config, ConfigError, Language, Theme};
 
 /// What the run loop waits for.
 #[derive(Debug)]

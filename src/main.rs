@@ -51,7 +51,11 @@ fn main() -> ExitCode {
         );
     }
     match load_config() {
-        Ok(config) => start(config),
+        Ok(mut config) => {
+            let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].map(env::var_os);
+            config.language = config.language.resolve(locale);
+            start(config)
+        }
         Err(message) => fail(message, 1),
     }
 }
