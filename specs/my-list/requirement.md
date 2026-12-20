@@ -21,7 +21,7 @@ The My Lists tab holds lists that the user makes from any episodes. A list plays
 - FR-5: `x` on a list asks `Remove "<name>"?` in a dialog with the title `Remove list`. Confirming removes the list, but no files except those of FR-18, and shows `Removed: <name>`.
 
 ### Items
-- FR-6: `p` on an episode, in an episode list or in the Downloads tab, opens a dialog with the title `Add to list` that shows the lists. `Enter` adds the episode at the end of the selected list and shows `Added to <name>`. `Esc` closes the dialog.
+- FR-6: `p` on an episode, in an episode list, in an open my list or in the Downloads tab, opens a dialog with the title `Add to list` that shows the lists. `Enter` adds the episode at the end of the selected list and shows `Added to <name>`. `Esc` closes the dialog.
 - FR-7: Without any list, `p` shows `No lists yet` in the status line. This is not an error message.
 - FR-8: A list holds an item only once. Adding it again shows `Already in <name>` and closes the dialog.
 - FR-9: `Enter` on a list shows its items with the list name as panel title: the title of each item, with its state as right-hand text (`episode-download` FR-9, without the date). An empty list shows `This list is empty`. `Esc` goes back.
@@ -32,7 +32,7 @@ The My Lists tab holds lists that the user makes from any episodes. A list plays
 ### Playing
 - FR-13: `Enter` on an item plays it as in `audio-playback` FR-1 and FR-2, and the list becomes the playing list.
 - FR-14: When an item of the playing list ends, the next item in the current order plays; it is downloaded first if needed. After the last item, or when the ended item is no longer in the list, the player is empty.
-- FR-15: When an item of the playing list cannot be downloaded or played, its error is shown and the next item follows.
+- FR-15: When an item of the playing list cannot be downloaded or played, its error is shown and the next item follows. If another item is still playing then, it goes on, and the playing list continues after it as in FR-14.
 - FR-16: Playing something outside the list, or removing the playing list, ends the playing list. The current item goes on.
 
 ### Keeping files
