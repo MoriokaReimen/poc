@@ -30,7 +30,7 @@ POC decodes and plays the audio files itself. The player panel shows what is pla
 - FR-12: The state of a downloaded episode (`episode-download` FR-9) is `played` instead of `downloaded` once it was played to the end.
 
 ### Errors
-- FR-13: When an episode cannot be played, `Cannot play <title>: <reason>` is shown and the player is empty. The reason is `unsupported format`, `file not found`, or the message of the audio library. The app and the file stay as they are.
+- FR-13: When an episode cannot be played, `Cannot play <title>: <reason>` is shown and the player is empty. The reason is `unsupported format`, `file not found`, `no audio device`, `the audio device has stopped`, or the message of the audio library. The app and the file stay as they are.
 - FR-14: POC starts and works without an audio device; only playing fails, as in FR-13.
 - FR-15: Deleting the file or removing the podcast of the loaded episode stops it first.
 
@@ -51,6 +51,8 @@ In `library.json`, an episode can have `"position": <seconds>` and `"played_at":
 | `Cannot play <title>: <reason>` | `再生できません: <title>: <reason>` | `无法播放 <title>: <reason>` |
 | `unsupported format` | `対応していない形式です` | `不支持的格式` |
 | `file not found` | `ファイルが見つかりません` | `找不到文件` |
+| `no audio device` | `音声デバイスがありません` | `没有音频设备` |
+| `the audio device has stopped` | `音声デバイスが停止しました` | `音频设备已停止` |
 
 ## Acceptance Criteria
 The library holds the podcast `Alpha` with `E1` and `E2` downloaded and `E3` not downloaded. The terminal is 80x24 and the episode list is open with `E1` selected. The audio output and the clock are fakes that record calls; `E1` is 45:00 long. The test delivers positions and the end of playback as events.
