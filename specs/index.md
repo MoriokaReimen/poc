@@ -18,3 +18,8 @@ description: Requirements for Podcast on Console features and the app-wide contr
 * [UI language](ui-language/requirement.md) - Show the interface in English, Japanese or Simplified Chinese.
 * [Feed subscription](feed-subscription/requirement.md) - Subscribe to podcast feeds by URL, browse their episodes and remove them.
 * [Episode download](episode-download/requirement.md) - Download episodes in the background, several at once, with progress.
+* [Audio playback](audio-playback/requirement.md) - Play downloaded episodes with pause, seek, speed, volume and resume.
+* [My list](my-list/requirement.md) - Create, edit and play own lists of episodes and tracks.
+* [Feed update check](feed-update-check/requirement.md) - Look for new episodes at startup, at a fixed interval and by key.
+* [YouTube Music download](youtube-music-download/requirement.md) - Download tracks and playlists from a YouTube Music URL with yt-dlp.
+* [Auto-delete](auto-delete/requirement.md) - Delete played files after some days and keep the downloads under a size limit.
