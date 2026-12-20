@@ -4,6 +4,7 @@
 
 mod app;
 mod audio;
+mod auto_delete;
 mod config;
 mod download;
 mod feed;
@@ -32,7 +33,9 @@ pub use audio::{
     AudioOutput, AudioPlayer, AudioSource, CHANNELS, PlayError, PlaybackCommand, SAMPLE_RATE,
     Samples,
 };
-pub use config::{Config, ConfigError, DownloadConfig, Language, Theme, UpdateConfig};
+pub use config::{
+    AutoDeleteConfig, Config, ConfigError, DownloadConfig, Language, Theme, UpdateConfig,
+};
 pub use download::{DownloadError, DownloadedFile, download};
 pub use feed::{LoadError, load_feed, parse_feed};
 pub use files::{
@@ -52,6 +55,9 @@ pub enum Event {
     Terminal(event::Event),
     /// A signal that ends the app.
     Signal(Signal),
+    /// The program has started, at this time of the system clock. It comes exactly once, after
+    /// [`prepare_media`], and starts the auto-delete at startup.
+    Started(DateTime<Utc>),
     /// [`Action::LoadFeed`] has ended.
     FeedLoaded {
         /// The URL of the action.

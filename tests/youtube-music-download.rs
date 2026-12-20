@@ -787,6 +787,7 @@ fn fake(dir: &TempDir, body: &str) -> YtDlp {
         load_timeout: TIMEOUT * 2,
         first_output: TIMEOUT * 2,
         silence: TIMEOUT * 2,
+        ..YtDlp::default()
     }
 }
 
@@ -1045,6 +1046,7 @@ fn ac_12_missing_yt_dlp_is_the_reason() {
         load_timeout: TIMEOUT,
         first_output: TIMEOUT,
         silence: TIMEOUT,
+        ..YtDlp::default()
     };
     let result = fetch(&dir, missing(), "abc");
     let expected = DownloadError::YtDlp(YtDlpError::NotInstalled);
@@ -1263,6 +1265,64 @@ fn fr_16_yt_dlp_that_hangs_is_stopped() {
     let mut tui = open(Library::default());
     tui.send(loaded("u", Err(YtDlpError::TimedOut)));
     assert_status(&tui, "Cannot load u: yt-dlp timed out");
+}
+
+/// Prints a playlist with the tracks `1` to `5000`, in about 170 kB.
+const LARGE_PLAYLIST: &str = r#"
+printf '{"_type": "playlist", "entries": ['
+seq 5000 | sed 's/.*/{"id": "&", "title": "T&"},/'
+echo 'null]}'
+"#;
+
+/// Only reached when a limit that should not matter decides.
+const WRONG_LIMIT: Duration = Duration::from_secs(10);
+
+/// The output does not end when `yt-dlp` does, because another process still has it open.
+#[test]
+fn fr_16_titles_are_used_when_yt_dlp_ends_before_its_output() {
+    let dir = data("fr_16_titles", &[]);
+    let yt_dlp = YtDlp {
+        load_timeout: WRONG_LIMIT,
+        ..fake(&dir, &format!("{LARGE_PLAYLIST}sleep 60 &"))
+    };
+    let result = titles(&dir, yt_dlp, abc());
+    let expected: Vec<Track> = (1..=5000)
+        .map(|n| track(&n.to_string(), &format!("T{n}")))
+        .collect();
+    assert!(result == Ok(expected), "{:?}", result.map(|t| t.len()));
+}
+
+/// The limit on the output of loading titles is none for a download, which prints its progress as
+/// long as it runs.
+#[test]
+fn fr_16_file_is_used_when_yt_dlp_ends_before_its_output() {
+    let dir = data("fr_16_file", &[]);
+    let body = "seq 5000 | sed 's/.*/POC & 5000 NA/'\nfinish\nsleep 60 &";
+    let yt_dlp = YtDlp {
+        first_output: WRONG_LIMIT,
+        silence: WRONG_LIMIT,
+        max_output: 1000,
+        ..fake(&dir, body)
+    };
+    let file = fetch(&dir, yt_dlp, "abc").unwrap();
+    assert_eq!(file_names(&media(&dir)), [file.name]);
+}
+
+#[test]
+fn fr_4_too_much_output_is_a_failure() {
+    let dir = data("fr_4_output", &[]);
+    // Without a line break, and without an end of its own.
+    let endless = "head -c 200000 /dev/zero | tr '\\0' x\nsleep 60";
+    for body in [LARGE_PLAYLIST, endless] {
+        let yt_dlp = YtDlp {
+            load_timeout: WRONG_LIMIT,
+            max_output: 100_000,
+            ..fake(&dir, body)
+        };
+        let result = titles(&dir, yt_dlp, abc());
+        let result = result.map(|tracks| tracks.len());
+        assert_eq!(result, Err(other("too much output")), "{body}");
+    }
 }
 
 /// `library.json` can hold anything.

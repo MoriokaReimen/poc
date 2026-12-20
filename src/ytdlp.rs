@@ -2,13 +2,12 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read};
-use std::ops::ControlFlow;
+use std::io::{self, Read};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel, sync_channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,6 +27,12 @@ const PROGRESS_TEMPLATE: &str = "download:POC %(progress.downloaded_bytes)s \
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// How long `yt-dlp` may take to clean up after it was asked to end, before it is killed.
 const GRACE: Duration = Duration::from_secs(1);
+/// The longest part of a line of output that is kept, in bytes.
+const MAX_LINE: usize = 10_000;
+/// How much output is read at once, in bytes.
+const CHUNK: usize = 65_536;
+/// How many chunks of output can wait. Then `yt-dlp` waits too, so that the memory stays bounded.
+const WAITING_CHUNKS: usize = 16;
 
 /// The process groups of all `yt-dlp` that run.
 static RUNNING: Mutex<Vec<Pid>> = Mutex::new(Vec::new());
@@ -39,11 +44,14 @@ pub struct YtDlp {
     pub program: OsString,
     /// How long loading titles may take in total, because it has no output before its end.
     pub load_timeout: Duration,
-    /// How long a download may take until the first line of output. `yt-dlp` says nothing while it
+    /// How long a download may take until its first output. `yt-dlp` says nothing while it
     /// looks for the audio file.
     pub first_output: Duration,
-    /// How long a download may take from one line of output to the next.
+    /// How long a download may take without any output after that.
     pub silence: Duration,
+    /// How many bytes of output loading titles may give. More is the failure `too much output`, so
+    /// that the memory stays bounded. It is no limit for the whole output of a download.
+    pub max_output: usize,
 }
 
 impl Default for YtDlp {
@@ -53,6 +61,7 @@ impl Default for YtDlp {
             load_timeout: Duration::from_secs(5 * 60),
             first_output: Duration::from_secs(3 * 60),
             silence: Duration::from_secs(30),
+            max_output: 64_000_000,
         }
     }
 }
@@ -69,12 +78,16 @@ impl YtDlp {
     ) -> Result<Vec<Track>, YtDlpError> {
         let mut command = self.command();
         command.args(["--flat-playlist", "-J", "--", &source.url()]);
-        let mut json = String::new();
-        run(&mut command, cancelled, self.load_timeout, None, |line| {
-            json.push_str(line);
-            json.push('\n');
-        })?;
-        parse_tracks(&json).map_err(YtDlpError::Other)
+        let mut json = Vec::new();
+        let on_output = |output: &[u8]| {
+            if json.len() + output.len() > self.max_output {
+                return Err(YtDlpError::Other("too much output".to_owned()));
+            }
+            json.extend_from_slice(output);
+            Ok(())
+        };
+        run(&mut command, cancelled, self.load_timeout, None, on_output)?;
+        parse_tracks(&String::from_utf8_lossy(&json)).map_err(YtDlpError::Other)
     }
 
     /// Downloads the audio of `track` to the directory `media_dir`, which is created if needed.
@@ -125,17 +138,21 @@ impl YtDlp {
         command.args(["-f", FORMAT, "-o", &part_name(stem)]);
         command.args(["--", &TrackSource::Track(track.to_owned()).url()]);
         let silence = Some(self.silence);
-        let on_line = |line: &str| {
-            if let Some((received, total)) = parse_progress(line) {
-                progress(received, total);
-            }
+        let mut lines = Lines::default();
+        let on_output = |output: &[u8]| {
+            lines.add(output, |line| {
+                if let Some((received, total)) = parse_progress(line) {
+                    progress(received, total);
+                }
+            });
+            Ok(())
         };
         Ok(run(
             &mut command,
             cancelled,
             self.first_output,
             silence,
-            on_line,
+            on_output,
         )?)
     }
 
@@ -180,51 +197,104 @@ fn delete_unfinished(media_dir: &Path, stem: &str) {
     }
 }
 
-/// Runs `command`, a `yt-dlp`, until it ends, and calls `on_line` with each line of its stdout.
+/// Output that arrives in pieces, as lines. At most [`MAX_LINE`] bytes of each line are kept.
+#[derive(Default)]
+struct Lines {
+    /// The start of the line that has not ended yet.
+    line: Vec<u8>,
+}
+
+impl Lines {
+    /// Adds the next piece of the output, and calls `on_line` with each line that ends in it.
+    fn add(&mut self, output: &[u8], mut on_line: impl FnMut(&str)) {
+        for part in output.split_inclusive(|byte| *byte == b'\n') {
+            let text = part.strip_suffix(b"\n").unwrap_or(part);
+            let free = MAX_LINE - self.line.len();
+            self.line.extend_from_slice(&text[..text.len().min(free)]);
+            if text.len() < part.len() {
+                on_line(&String::from_utf8_lossy(&self.line));
+                self.line.clear();
+            }
+        }
+    }
+}
+
+/// Calls `on_output` with each piece of `stream`, until that returns `false` or the stream ends.
+fn read_output(mut stream: impl Read, mut on_output: impl FnMut(&[u8]) -> bool) {
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        match stream.read(&mut chunk) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            // What arrived before an error is still of use.
+            Ok(0) | Err(_) => return,
+            Ok(length) if on_output(&chunk[..length]) => {}
+            Ok(_) => return,
+        }
+    }
+}
+
+/// Reads `stderr` to its end, and returns its last line that starts with `ERROR:`, or an empty text.
+fn last_error(stderr: impl Read) -> String {
+    let (mut lines, mut error) = (Lines::default(), String::new());
+    let mut add = |output: &[u8]| {
+        lines.add(output, |line| {
+            if line.starts_with("ERROR:") {
+                error = line.to_owned();
+            }
+        });
+        true
+    };
+    read_output(stderr, &mut add);
+    // The last line may have no line break.
+    add(b"\n");
+    error
+}
+
+/// Runs `command`, a `yt-dlp`, until it ends, and calls `on_output` with each piece of its stdout.
 ///
-/// `first` is how long it may take until the first line, and `silence` from each line to the next;
-/// without `silence`, `first` is for the whole run. When this returns, no process of it is left.
+/// `first` is how long it may take until the first output, and `silence` how long it may have none
+/// later; without `silence`, `first` is for the whole run. When this returns, no process of it is
+/// left.
 ///
 /// # Errors
-/// Returns why `yt-dlp` failed, or that it was stopped because it took too long or `cancelled` is
-/// set.
+/// Returns why `yt-dlp` failed, or that it was stopped because it took too long, `cancelled` is set
+/// or `on_output` returned an error.
 fn run(
     command: &mut Command,
     cancelled: &AtomicBool,
     first: Duration,
     silence: Option<Duration>,
-    mut on_line: impl FnMut(&str),
+    mut on_output: impl FnMut(&[u8]) -> Result<(), YtDlpError>,
 ) -> Result<(), YtDlpError> {
     let mut process = Process::start(command)?;
-    let mut deadline = Instant::now() + first;
-    let result = loop {
-        if cancelled.load(Ordering::SeqCst) {
-            break Err(YtDlpError::Other("cancelled".to_owned()));
-        }
-        if Instant::now() >= deadline {
-            break Err(YtDlpError::TimedOut);
-        }
-        match process.next_line() {
-            ControlFlow::Continue(Some(line)) => {
-                on_line(&line);
-                deadline = silence.map_or(deadline, |silence| Instant::now() + silence);
-            }
-            ControlFlow::Continue(None) => {}
-            ControlFlow::Break(result) => break result,
-        }
-    };
+    let status = process.wait(cancelled, first, silence, &mut on_output);
+    // Other processes may still have the output open. Without them it ends, and what is left in it
+    // can be read to the end.
     process.stop();
-    result
+    let status = status?;
+    process.read_rest(&mut on_output)?;
+    process.result(status)
+}
+
+/// Returns the error that stops a running `yt-dlp`, if there is a reason to stop it now.
+fn check_limits(cancelled: &AtomicBool, deadline: Instant) -> Result<(), YtDlpError> {
+    if cancelled.load(Ordering::SeqCst) {
+        return Err(YtDlpError::Other("cancelled".to_owned()));
+    }
+    if Instant::now() >= deadline {
+        return Err(YtDlpError::TimedOut);
+    }
+    Ok(())
 }
 
 /// A `yt-dlp` with the processes that it starts. They are a process group of their own.
 struct Process {
     child: Child,
     group: Pid,
-    /// The lines of stdout, until it is closed.
-    lines: Receiver<String>,
-    /// The whole stderr, once it is closed.
-    errors: Receiver<String>,
+    /// The pieces of stdout, until it is closed.
+    output: Receiver<Vec<u8>>,
+    /// The result of [`last_error`], once stderr is closed.
+    error: Receiver<String>,
 }
 
 impl Process {
@@ -244,46 +314,71 @@ impl Process {
 
         // Both are there, because they are pipes and nothing else has taken them.
         let stdout = child.stdout.take().expect("stdout is a pipe");
-        let mut stderr = child.stderr.take().expect("stderr is a pipe");
-        let (line_sender, lines) = channel();
+        let stderr = child.stderr.take().expect("stderr is a pipe");
+        let (output_sender, output) = sync_channel(WAITING_CHUNKS);
         thread::spawn(move || {
-            for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
-                let line = String::from_utf8_lossy(&line).into_owned();
-                if line_sender.send(line).is_err() {
-                    return;
-                }
-            }
+            read_output(stdout, |chunk| output_sender.send(chunk.to_vec()).is_ok());
         });
-        let (error_sender, errors) = channel();
+        let (error_sender, error) = channel();
         thread::spawn(move || {
-            let mut text = Vec::new();
-            // What arrived before an error is still of use.
-            let _ = stderr.read_to_end(&mut text);
-            let _ = error_sender.send(String::from_utf8_lossy(&text).into_owned());
+            let _ = error_sender.send(last_error(stderr));
         });
         Ok(Self {
             child,
             group,
-            lines,
-            errors,
+            output,
+            error,
         })
     }
 
-    /// Waits a short time for the next line or the end, and returns the line or the result.
-    fn next_line(&mut self) -> ControlFlow<Result<(), YtDlpError>, Option<String>> {
-        match self.lines.recv_timeout(POLL_INTERVAL) {
-            Ok(line) => return ControlFlow::Continue(Some(line)),
-            Err(RecvTimeoutError::Timeout) => return ControlFlow::Continue(None),
-            Err(RecvTimeoutError::Disconnected) => {}
-        }
-        match self.child.try_wait() {
-            Ok(Some(status)) => ControlFlow::Break(self.result(status)),
-            Ok(None) => {
-                thread::sleep(POLL_INTERVAL);
-                ControlFlow::Continue(None)
+    /// Waits for the end of the first process, and returns its exit status. The arguments and the
+    /// errors are those of [`run`].
+    fn wait(
+        &mut self,
+        cancelled: &AtomicBool,
+        first: Duration,
+        silence: Option<Duration>,
+        on_output: &mut impl FnMut(&[u8]) -> Result<(), YtDlpError>,
+    ) -> Result<ExitStatus, YtDlpError> {
+        let mut deadline = Instant::now() + first;
+        loop {
+            let status = self.child.try_wait();
+            if let Some(status) = status.map_err(|error| YtDlpError::Other(error.to_string()))? {
+                return Ok(status);
             }
-            Err(error) => ControlFlow::Break(Err(YtDlpError::Other(error.to_string()))),
+            check_limits(cancelled, deadline)?;
+            if let Some(output) = self.next_output() {
+                on_output(&output)?;
+                deadline = silence.map_or(deadline, |silence| Instant::now() + silence);
+            }
         }
+    }
+
+    /// Waits a short time for the next piece of stdout.
+    fn next_output(&self) -> Option<Vec<u8>> {
+        let output = self.output.recv_timeout(POLL_INTERVAL);
+        if output == Err(RecvTimeoutError::Disconnected) {
+            // It has closed its stdout, but still runs.
+            thread::sleep(POLL_INTERVAL);
+        }
+        output.ok()
+    }
+
+    /// Reads what is left in stdout after [`Process::stop`].
+    ///
+    /// Only a process that has left the group can still have it open, so this soon gives up.
+    fn read_rest(
+        &self,
+        on_output: &mut impl FnMut(&[u8]) -> Result<(), YtDlpError>,
+    ) -> Result<(), YtDlpError> {
+        let deadline = Instant::now() + GRACE;
+        while Instant::now() < deadline {
+            let Ok(output) = self.output.recv_timeout(GRACE) else {
+                break;
+            };
+            on_output(&output)?;
+        }
+        Ok(())
     }
 
     /// Returns whether it has succeeded, from its exit status.
@@ -293,13 +388,13 @@ impl Process {
         }
         let code = status.code();
         let code = code.unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
-        let stderr = self.errors.recv_timeout(GRACE).unwrap_or_default();
-        Err(failure(&stderr, code))
+        let error = self.error.recv_timeout(GRACE).unwrap_or_default();
+        Err(failure(&error, code))
     }
 
     /// Ends every process that is left: first politely, because the released program deletes its
     /// temporary directory then.
-    fn stop(mut self) {
+    fn stop(&mut self) {
         for signal in [Signal::TERM, Signal::KILL] {
             // It fails when there is no process any more.
             let _ = kill_process_group(self.group, signal);
@@ -406,6 +501,13 @@ mod tests {
         assert_eq!(default.load_timeout, Duration::from_secs(300));
         assert_eq!(default.first_output, Duration::from_secs(180));
         assert_eq!(default.silence, Duration::from_secs(30));
+    }
+
+    /// An entry of a playlist takes about 1 to 2 kB.
+    #[test]
+    fn fr_4_titles_of_a_playlist_with_many_thousand_tracks_fit_in() {
+        let max_output = YtDlp::default().max_output;
+        assert!((20_000_000..=500_000_000).contains(&max_output));
     }
 
     #[test]

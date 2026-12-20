@@ -60,6 +60,11 @@ impl Player {
         }
     }
 
+    /// The item that is playing or paused.
+    pub(super) fn loaded_item(&self) -> Option<&ItemKey> {
+        self.loaded.as_ref().map(|loaded| &loaded.item)
+    }
+
     /// The loaded item if its playback has this `id`. Events of earlier ones can come late.
     fn loaded_as(&mut self, id: u64) -> Option<&mut Loaded> {
         self.loaded.as_mut().filter(|loaded| loaded.id == id)
@@ -175,8 +180,7 @@ impl App {
     }
 
     fn is_loaded(&self, item: &ItemKey) -> bool {
-        let loaded = self.player.loaded.as_ref();
-        loaded.is_some_and(|loaded| loaded.item == *item)
+        self.player.loaded_item() == Some(item)
     }
 
     /// Plays `item` instead of the loaded one, if it is downloaded.
@@ -229,17 +233,6 @@ impl App {
     pub(super) fn forget_wanted(&mut self, item: &ItemKey) -> bool {
         let wanted = self.player.wanted.take_if(|wanted| wanted == item);
         wanted.is_some()
-    }
-
-    /// Stops the loaded item if it plays `file`, which is about to be deleted.
-    pub(super) fn stop_file(&mut self, file: &str) -> Vec<Action> {
-        let Some(loaded) = &self.player.loaded else {
-            return Vec::new();
-        };
-        let item = self.library.item(&loaded.item);
-        let item = item.filter(|item| item.state.file.as_deref() == Some(file));
-        let item = item.map(|item| item.key);
-        item.map_or_else(Vec::new, |item| self.stop(&item))
     }
 
     /// Stops `item` if it is loaded, and saves its position if it is still in the library.

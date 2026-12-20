@@ -1,6 +1,6 @@
 //! Downloads: the Downloads tab, and requesting, cancelling and deleting downloads.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
@@ -11,7 +11,7 @@ use crate::library::Item;
 use crate::queue::{Download, DownloadState, progress_text, size_text};
 use crate::text::Texts;
 use crate::widgets::{PANEL_MARGIN, clean, list, list_row, move_selection};
-use crate::{Action, DownloadError, DownloadedFile, ItemKey, Podcast, Track};
+use crate::{Action, DownloadError, DownloadedFile, Event, ItemKey, Podcast, Track};
 
 impl App {
     /// The items of the Downloads tab, in the order of their rows.
@@ -136,8 +136,33 @@ impl App {
             .collect()
     }
 
+    /// Handles the start of the program, and the events of downloads and deletions. Others do
+    /// nothing.
+    pub(super) fn handle_file_event(&mut self, event: Event) -> Vec<Action> {
+        match event {
+            Event::Started(time) => self.auto_delete(time),
+            Event::DownloadProgress {
+                id,
+                received,
+                total,
+            } => {
+                self.queue.progress(id, received, total);
+                Vec::new()
+            }
+            Event::DownloadFinished { id, time, result } => {
+                self.download_finished(id, time, result)
+            }
+            Event::FileDeleted {
+                title,
+                file,
+                result,
+            } => self.file_deleted(&title, &file, result),
+            _ => Vec::new(),
+        }
+    }
+
     /// Handles the end of the download `id` at `time`.
-    pub(super) fn download_finished(
+    fn download_finished(
         &mut self,
         id: u64,
         time: DateTime<Utc>,
@@ -182,37 +207,23 @@ impl App {
         state.file = Some(file.name);
         state.size = Some(file.size);
         state.downloaded_at = Some(time);
+        // After a clock change, the item may have been played in the future. Auto-delete must still
+        // see that this file is newer.
+        if state.played_at.is_some_and(|played| played >= time) {
+            state.played_at = time.checked_sub_signed(TimeDelta::seconds(1));
+        }
         let title = self.title(&item);
         self.show(&(self.texts.download_finished)(&title));
         let mut actions = vec![Action::SaveLibrary(self.library.clone())];
         actions.extend(self.play_if_wanted(item));
+        // Last, because it keeps the file that is loaded now.
+        actions.extend(self.auto_delete(time));
         actions
     }
 
     pub(super) fn title(&self, item: &ItemKey) -> String {
         let item = self.library.item(item);
         item.map_or_else(String::new, |item| item.title.to_owned())
-    }
-
-    /// Handles the end of the deletion of `file`.
-    pub(super) fn file_deleted(
-        &mut self,
-        title: &str,
-        file: &str,
-        result: Result<(), String>,
-    ) -> Vec<Action> {
-        if let Err(reason) = result {
-            return self.show_error(|texts| (texts.cannot_delete)(title, &reason));
-        }
-        let mut states = self.library.states_mut();
-        // There is none after its podcast or track was removed.
-        let Some(state) = states.find(|state| state.file.as_deref() == Some(file)) else {
-            return Vec::new();
-        };
-        state.forget_file();
-        drop(states);
-        self.show(&(self.texts.deleted)(title));
-        vec![Action::SaveLibrary(self.library.clone())]
     }
 
     /// The state of `item` as an episode row shows it, or `None` when there is nothing to show.

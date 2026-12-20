@@ -232,8 +232,9 @@ impl Library {
         episodes.map(|episode| &mut episode.state).chain(tracks)
     }
 
-    /// The downloaded items, the newest download first.
-    pub(crate) fn downloaded(&self) -> Vec<Item<'_>> {
+    /// The items that have a file, in the order of the library: podcasts, kept podcasts, tracks,
+    /// kept tracks.
+    pub(crate) fn with_files(&self) -> impl Iterator<Item = Item<'_>> {
         let podcasts = self.podcasts.iter().chain(&self.kept_podcasts);
         let episodes = podcasts.flat_map(|podcast| {
             let episodes = podcast.episodes.iter();
@@ -242,7 +243,12 @@ impl Library {
         });
         let tracks = self.tracks.iter().chain(&self.kept_tracks);
         let tracks = tracks.filter(|track| track.state.file.is_some());
-        let mut items: Vec<Item> = episodes.chain(tracks.map(Track::item)).collect();
+        episodes.chain(tracks.map(Track::item))
+    }
+
+    /// The downloaded items, the newest download first.
+    pub(crate) fn downloaded(&self) -> Vec<Item<'_>> {
+        let mut items: Vec<Item> = self.with_files().collect();
         items.sort_by_key(|item| Reverse(item.state.downloaded_at));
         items
     }

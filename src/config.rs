@@ -24,6 +24,44 @@ pub struct Config {
     pub download: DownloadConfig,
     /// The table `[update]`.
     pub update: UpdateConfig,
+    /// The table `[auto_delete]`.
+    pub auto_delete: AutoDeleteConfig,
+}
+
+/// The settings for deleting the files of played items.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutoDeleteConfig {
+    /// The key `enabled`: whether files are deleted at all.
+    pub enabled: bool,
+    /// The key `played_after_days`: how many times 24 hours after playing a file is deleted, from
+    /// 0 to 3650. With 0, no file is deleted because of its age.
+    #[serde(deserialize_with = "played_after_days")]
+    pub played_after_days: u32,
+    /// The key `max_total_mb`: how large all files together may be, from 0 to 10000000. 1 MB is
+    /// 1,000,000 bytes. With 0, there is no limit.
+    #[serde(deserialize_with = "max_total_mb")]
+    pub max_total_mb: u64,
+}
+
+impl Default for AutoDeleteConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            played_after_days: 7,
+            max_total_mb: 5000,
+        }
+    }
+}
+
+/// Reads [`AutoDeleteConfig::played_after_days`].
+fn played_after_days<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    whole_number(deserializer, "played_after_days", 0..=3650)
+}
+
+/// Reads [`AutoDeleteConfig::max_total_mb`].
+fn max_total_mb<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    whole_number(deserializer, "max_total_mb", 0..=10_000_000)
 }
 
 /// The settings for checking the feeds for new episodes.
@@ -349,6 +387,62 @@ mod tests {
         for value in ["-1", "10081", "20000", "9223372036854775807"] {
             let text = format!("[update]\non_startup = true\ninterval_minutes = {value}\n");
             assert_mistake(&text, 3, "interval_minutes must be 0 to 10080");
+        }
+    }
+
+    /// The table `[auto_delete]` of the file `text`, in the order of the spec.
+    fn auto_delete(text: &str) -> (bool, u32, u64) {
+        let AutoDeleteConfig {
+            enabled,
+            played_after_days,
+            max_total_mb,
+        } = Config::parse(text).unwrap().auto_delete;
+        (enabled, played_after_days, max_total_mb)
+    }
+
+    #[test]
+    fn auto_delete_defaults_are_7_days_and_5000_mb() {
+        for text in ["", " \r\n\t", "[auto_delete]", "[auto_delete]\r\n"] {
+            assert_eq!(auto_delete(text), (true, 7, 5000), "{text:?}");
+        }
+        let default = AutoDeleteConfig {
+            enabled: true,
+            played_after_days: 7,
+            max_total_mb: 5000,
+        };
+        assert_eq!(Config::default().auto_delete, default);
+        assert_eq!(AutoDeleteConfig::default(), default);
+    }
+
+    #[test]
+    fn auto_delete_one_key_leaves_the_others_at_their_defaults() {
+        for (line, expected) in [
+            ("enabled = false", (false, 7, 5000)),
+            ("played_after_days = 0", (true, 0, 5000)),
+            ("played_after_days = 3650", (true, 3650, 5000)),
+            ("max_total_mb = 0", (true, 7, 0)),
+            ("max_total_mb = 10000000", (true, 7, 10_000_000)),
+        ] {
+            assert_eq!(auto_delete(&format!("[auto_delete]\n{line}")), expected);
+            assert_eq!(
+                auto_delete(&format!("[auto_delete]\r\n{line}\r\n")),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn auto_delete_ac_12_numbers_out_of_range_are_mistakes() {
+        for (key, value, range) in [
+            ("played_after_days", "-1", "0 to 3650"),
+            ("played_after_days", "3651", "0 to 3650"),
+            ("played_after_days", "9223372036854775807", "0 to 3650"),
+            ("max_total_mb", "-1", "0 to 10000000"),
+            ("max_total_mb", "10000001", "0 to 10000000"),
+            ("max_total_mb", "9223372036854775807", "0 to 10000000"),
+        ] {
+            let text = format!("[auto_delete]\nenabled = true\n{key} = {value}\n");
+            assert_mistake(&text, 3, &format!("{key} must be {range}"));
         }
     }
 
