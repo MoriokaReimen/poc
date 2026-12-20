@@ -6,9 +6,40 @@ mod app;
 
 use std::io::{self, Write};
 
-use ratatui::crossterm::event::Event;
+use ratatui::crossterm::event;
 
 pub use app::App;
+
+/// What the run loop waits for.
+#[derive(Debug)]
+pub enum Event {
+    /// A key press, a resize or another event of the terminal.
+    Terminal(event::Event),
+    /// A signal that ends the app.
+    Signal(Signal),
+}
+
+/// A signal that ends the app.
+#[derive(Clone, Copy, Debug)]
+pub enum Signal {
+    /// SIGHUP: the terminal was closed.
+    Hangup,
+    /// SIGINT, sent with `kill -INT`. The key `Ctrl+C` is a terminal event instead.
+    Interrupt,
+    /// SIGTERM, sent with `kill`.
+    Terminate,
+}
+
+impl Signal {
+    /// The exit code of the program after this signal.
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Self::Hangup => 129,
+            Self::Interrupt => 130,
+            Self::Terminate => 143,
+        }
+    }
+}
 
 /// The terminal as the run loop needs it, so tests can pass in a fake.
 pub trait Screen {
@@ -25,13 +56,14 @@ pub trait Screen {
     fn restore(&mut self) -> io::Result<()>;
 }
 
-/// Runs `app` until the user quits or an error ends it, and returns the exit code.
+/// Runs `app` until the user quits, or a signal or an error ends it, and returns the exit code.
 ///
 /// Draws on `screen` at the start and after each event from `next_event`, which blocks until an
 /// event arrives. `screen` is restored exactly once, also after an error. Only then is an error
 /// written to `err`, as one line `poc: <message>`.
 ///
-/// Returns 0 when the user quit and 1 after an error.
+/// Returns 0 when the user quit, 1 after an error and [`Signal::exit_code`] after a signal. A
+/// failed restore after a signal is ignored, because the terminal may be gone.
 pub fn run(
     mut app: App,
     screen: &mut impl Screen,
@@ -39,8 +71,11 @@ pub fn run(
     err: &mut impl Write,
 ) -> u8 {
     let result = event_loop(&mut app, screen, next_event);
-    // `and` evaluates its argument, so the terminal is restored after an error too.
-    match result.and(screen.restore()) {
+    let restored = screen.restore();
+    if let Ok(Some(signal)) = result {
+        return signal.exit_code();
+    }
+    match result.and(restored) {
         Ok(()) => 0,
         Err(error) => {
             // When stderr fails as well, there is nowhere left to report it.
@@ -50,15 +85,21 @@ pub fn run(
     }
 }
 
+/// Returns the signal that ended the loop, or `None` when the user quit.
 fn event_loop(
     app: &mut App,
     screen: &mut impl Screen,
     mut next_event: impl FnMut() -> io::Result<Event>,
-) -> io::Result<()> {
+) -> io::Result<Option<Signal>> {
     loop {
         screen.draw(app)?;
-        if app.handle_event(&next_event()?).is_break() {
-            return Ok(());
+        match next_event()? {
+            Event::Terminal(event) => {
+                if app.handle_event(&event).is_break() {
+                    return Ok(None);
+                }
+            }
+            Event::Signal(signal) => return Ok(Some(signal)),
         }
     }
 }
@@ -99,8 +140,8 @@ mod tests {
             draw_error: None,
         };
         let mut events = [
-            Event::Resize(100, 30),
-            Event::Key(KeyCode::Char('q').into()),
+            Event::Terminal(event::Event::Resize(100, 30)),
+            Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
         ]
         .into_iter();
         let mut err = Vec::new();
@@ -118,6 +159,13 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(err, b"");
         assert_eq!(*calls.borrow(), ["draw", "read", "draw", "read", "restore"]);
+    }
+
+    #[test]
+    fn fr_3_exit_code_is_128_plus_the_signal_number() {
+        assert_eq!(Signal::Hangup.exit_code(), 129);
+        assert_eq!(Signal::Interrupt.exit_code(), 130);
+        assert_eq!(Signal::Terminate.exit_code(), 143);
     }
 
     #[test]

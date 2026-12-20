@@ -169,7 +169,9 @@ impl Write for FakeErr<'_> {
 /// Runs the app with these events. Returns the exit code and the calls other than draws.
 fn run_app(width: u16, height: u16, events: Vec<io::Result<Event>>) -> (u8, Vec<Call>) {
     let calls = RefCell::new(Vec::new());
-    let mut events = events.into_iter();
+    let mut events = events
+        .into_iter()
+        .map(|event| event.map(poc::Event::Terminal));
     let code = run(
         App::new(Size::new(width, height)),
         &mut FakeScreen(&calls),
