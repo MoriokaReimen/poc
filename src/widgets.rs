@@ -1,0 +1,237 @@
+//! Panels, dialogs and list rows. Widths are counted in terminal cells.
+
+use std::iter;
+
+use ratatui::Frame;
+use ratatui::buffer::CellWidth;
+use ratatui::layout::{Position, Rect, Size};
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph};
+use unicode_normalization::UnicodeNormalization;
+
+/// The size of input and confirmation dialogs.
+pub(crate) const DIALOG_SIZE: Size = Size::new(60, 4);
+/// The cells of a panel or dialog that its text cannot use: the borders and the space inside them.
+pub(crate) const PANEL_MARGIN: u16 = 4;
+
+/// Returns the border of panels and dialogs, with `title` in the color `accent`.
+pub(crate) fn panel(title: &str, accent: Color) -> Block<'static> {
+    let title = format!(" {title} ");
+    // `Block` reserves `Line::width` cells for the title and cuts off the rest. These spaces make up
+    // for the difference to the drawn width, and are cut off themselves.
+    let missing = width(&title).saturating_sub(Line::raw(&title).width());
+    let title = title + &" ".repeat(missing);
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .title(Line::styled(title, accent))
+        .padding(Padding::horizontal(1))
+}
+
+/// Draws `text` in a dialog of `size` in the center of the screen, over what is already there.
+pub(crate) fn draw_dialog(frame: &mut Frame, size: Size, title: &str, text: &str, accent: Color) {
+    let screen = frame.area();
+    // Rounded down when the free rows are odd; `Rect::centered` rounds up.
+    let x = screen.width.saturating_sub(size.width) / 2;
+    let y = screen.height.saturating_sub(size.height) / 2;
+    let area = Rect::from((Position::new(x, y), size)).intersection(screen);
+    blank_covered_characters(frame, area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(text).block(panel(title, accent)), area);
+}
+
+/// Blanks the full-width characters that reach into `area` from the left.
+///
+/// The terminal would draw them over the left border.
+fn blank_covered_characters(frame: &mut Frame, area: Rect) {
+    let Some(x) = area.x.checked_sub(1) else {
+        return;
+    };
+    for y in area.rows().map(|row| row.y) {
+        let cell = &mut frame.buffer_mut()[(x, y)];
+        if cell.cell_width() > 1 {
+            cell.set_symbol(" ");
+        }
+    }
+}
+
+/// The cells that ratatui fills with `text`. `Span::width` differs, for example for Arabic ligatures.
+fn width(text: &str) -> usize {
+    let span = Span::raw(text);
+    let widths = graphemes(&span).into_iter().map(CellWidth::cell_width);
+    widths.map(usize::from).sum()
+}
+
+/// Returns `text` from outside POC in the form in which it is shown and logged (C-26).
+///
+/// A space replaces each control character, line break and character that changes the direction of
+/// the text after it. Terminals and ratatui disagree on the width of half-width katakana with a
+/// mark and of characters with U+FE0F, so the former become full-width and the latter is removed.
+/// Combining marks are joined with their letter where Unicode has such a character.
+pub(crate) fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c != '\u{fe0f}')
+        .map(|c| match c {
+            '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => ' ',
+            // Each of them stands for one full-width character or combining mark.
+            '\u{ff61}'..='\u{ff9f}' => iter::once(c).nfkd().next().unwrap_or(c),
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .nfc()
+        .collect()
+}
+
+/// Returns `text` if it fits in `max_width` cells, and otherwise its start with `…` as last character.
+///
+/// The result is narrower than `max_width` when a full-width character would be cut in half.
+pub(crate) fn cut(text: &str, max_width: usize) -> String {
+    if width(text) <= max_width {
+        return text.to_owned();
+    }
+    let Some(free) = max_width.checked_sub(1) else {
+        return String::new();
+    };
+    let span = Span::raw(text);
+    let symbols = graphemes(&span);
+    symbols[..count_fitting(symbols.iter(), free)].concat() + "…"
+}
+
+/// Returns the longest end of `text` that fits in `max_width` cells, as an input dialog shows it.
+pub(crate) fn end(text: &str, max_width: usize) -> String {
+    let span = Span::raw(text);
+    let symbols = graphemes(&span);
+    let count = count_fitting(symbols.iter().rev(), max_width);
+    symbols[symbols.len() - count..].concat()
+}
+
+/// The characters of `text` as ratatui draws them, one after the other.
+fn graphemes<'a>(text: &'a Span) -> Vec<&'a str> {
+    let graphemes = text.styled_graphemes(Style::new());
+    graphemes.map(|grapheme| grapheme.symbol).collect()
+}
+
+/// How many of `symbols`, from the first one on, fit in `free` cells.
+fn count_fitting<'a>(symbols: impl Iterator<Item = &'a &'a str>, mut free: usize) -> usize {
+    symbols
+        .map_while(|symbol| {
+            free = free.checked_sub(symbol.cell_width().into())?;
+            Some(())
+        })
+        .count()
+}
+
+/// Returns a list row that is exactly `row_width` cells wide.
+///
+/// It holds `•` if `marked` or a space, a space, `title`, and `right` at its end. `title` is cut
+/// so that at least two spaces are before `right`; an empty `right` takes no space.
+pub(crate) fn list_row(marked: bool, title: &str, right: &str, row_width: usize) -> String {
+    let marker = if marked { '•' } else { ' ' };
+    let right = match right {
+        "" => String::new(),
+        right => format!("  {right}"),
+    };
+    let free = row_width.saturating_sub(2 + width(&right));
+    let title = cut(title, free);
+    let gap = " ".repeat(free.saturating_sub(width(&title)));
+    format!("{marker} {title}{gap}{right}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c_26_each_control_character_becomes_a_space() {
+        assert_eq!(clean("a\u{1b}[1m\r\nb\tc\u{85}"), "a [1m  b c ");
+        assert_eq!(clean("日本語 • é"), "日本語 • é");
+        assert_eq!(clean(""), "");
+    }
+
+    #[test]
+    fn c_26_line_separators_and_reordering_characters_become_spaces() {
+        for c in "\u{2028}\u{2029}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}".chars() {
+            assert_eq!(clean(&format!("a{c}b")), "a b", "{c:?}");
+        }
+        // Their neighbors are no controls.
+        assert_eq!(
+            clean("\u{2027}\u{202f}\u{2065}"),
+            "\u{2027}\u{202f}\u{2065}"
+        );
+    }
+
+    #[test]
+    fn c_26_text_is_shown_in_its_normal_form() {
+        for (text, expected) in [
+            ("ﾗｼﾞｵ", "ラジオ"),
+            ("ﾊﾟ｡｢ｱｰ｣", "パ。「アー」"),
+            ("カﾞ", "ガ"),
+            ("か\u{3099}", "が"),
+            ("e\u{301}", "é"),
+            ("🎙\u{fe0f} Talk", "🎙 Talk"),
+            ("ＡＢＣ①", "ＡＢＣ①"),
+            ("👨‍👩‍👧 🇯🇵 لا", "👨‍👩‍👧 🇯🇵 لا"),
+            ("ﾞ", "\u{3099}"),
+        ] {
+            assert_eq!(clean(text), expected, "{text:?}");
+        }
+    }
+
+    /// ratatui draws the two letters of `لا` in a cell each.
+    #[test]
+    fn c_11_text_is_as_wide_as_ratatui_draws_it() {
+        assert_eq!(list_row(false, "لا", "3", 10), "  لا     3");
+        assert_eq!(cut("لالا", 3), "لا…");
+        assert_eq!(end("لالا", 3), "الا");
+    }
+
+    #[test]
+    fn c_12_text_that_fits_is_not_cut() {
+        for (text, width) in [("", 0), ("", 5), ("  ", 2), ("abc", 3), ("日本語", 6)] {
+            assert_eq!(cut(text, width), text, "{width}");
+        }
+    }
+
+    #[test]
+    fn c_12_longer_text_ends_with_an_ellipsis() {
+        assert_eq!(cut("abcd", 3), "ab…");
+        assert_eq!(cut("abcd", 1), "…");
+        assert_eq!(cut("abcd", 0), "");
+        assert_eq!(cut("日本語", 5), "日本…");
+    }
+
+    #[test]
+    fn c_11_full_width_characters_are_not_cut_in_half() {
+        assert_eq!(cut("日本語", 4), "日…");
+        assert_eq!(cut("日本語", 2), "…");
+        assert_eq!(end("日本語", 5), "本語");
+        assert_eq!(end("日本語", 1), "");
+    }
+
+    #[test]
+    fn c_25_input_shows_its_end() {
+        assert_eq!(end("", 3), "");
+        assert_eq!(end("abc", 3), "abc");
+        assert_eq!(end("abcd", 3), "bcd");
+        assert_eq!(end("abcd", 0), "");
+        assert_eq!(end("日本語", 4), "本語");
+    }
+
+    #[test]
+    fn c_24_row_has_a_marker_a_title_and_a_right_hand_text() {
+        assert_eq!(list_row(false, "Alpha", "3", 12), "  Alpha    3");
+        assert_eq!(list_row(true, "Alpha", "3", 12), "• Alpha    3");
+        assert_eq!(list_row(false, "Alpha", "", 12), "  Alpha     ");
+        assert_eq!(list_row(false, "日本", "3", 12), "  日本     3");
+    }
+
+    #[test]
+    fn c_24_two_spaces_are_before_the_right_hand_text() {
+        assert_eq!(list_row(false, "1234567", "3", 12), "  1234567  3");
+        assert_eq!(list_row(false, "12345678", "3", 12), "  123456…  3");
+        assert_eq!(list_row(false, "1234567890", "", 12), "  1234567890");
+        assert_eq!(list_row(false, "12345678901", "", 12), "  123456789…");
+        // `日本語…` would be one cell too wide here.
+        assert_eq!(list_row(false, "日本語日本", "3", 11), "  日本…   3");
+    }
+}

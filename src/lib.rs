@@ -4,15 +4,27 @@
 
 mod app;
 mod config;
+mod feed;
+mod files;
+mod library;
 mod text;
+mod widgets;
+mod worker;
 
 use std::fmt::Display;
 use std::io::{self, Write};
+use std::ops::ControlFlow;
 
 use ratatui::crossterm::event;
 
+use widgets::clean;
+
 pub use app::App;
 pub use config::{Config, ConfigError, Language, Theme};
+pub use feed::{LoadError, load_feed, parse_feed};
+pub use files::{app_directory, append_log, load_library, lock_data, prepare_log, save_library};
+pub use library::{Episode, Library, Podcast};
+pub use worker::{Action, BackgroundWorker, Worker};
 
 /// What the run loop waits for.
 #[derive(Debug)]
@@ -21,6 +33,15 @@ pub enum Event {
     Terminal(event::Event),
     /// A signal that ends the app.
     Signal(Signal),
+    /// [`Action::LoadFeed`] has ended.
+    FeedLoaded {
+        /// The URL of the action.
+        url: String,
+        /// The podcast to add, or why there is none.
+        result: Result<Podcast, LoadError>,
+    },
+    /// [`Action::SaveLibrary`] failed with this reason.
+    SaveFailed(String),
 }
 
 /// A signal that ends the app.
@@ -66,16 +87,21 @@ pub trait Screen {
 /// event arrives. `screen` is restored exactly once, also after an error. Only then is an error
 /// written to `err`, as one line `poc: <message>`.
 ///
+/// `worker` gets the actions of the app, also those of its last event, and is always finished
+/// exactly once before this function returns.
+///
 /// Returns 0 when the user quit, 1 after an error and [`Signal::exit_code`] after a signal. A
 /// failed restore after a signal is ignored, because the terminal may be gone.
 pub fn run(
     mut app: App,
     screen: &mut impl Screen,
+    worker: &mut impl Worker,
     next_event: impl FnMut() -> io::Result<Event>,
     err: &mut impl Write,
 ) -> u8 {
-    let result = event_loop(&mut app, screen, next_event);
+    let result = event_loop(&mut app, screen, worker, next_event);
     let restored = screen.restore();
+    worker.finish();
     if let Ok(Some(signal)) = result {
         return signal.exit_code();
     }
@@ -88,11 +114,11 @@ pub fn run(
     }
 }
 
-/// Writes `poc: <message>` to `err` as one line, with a space for each control character.
+/// Writes `poc: <message>` to `err` as one line, with a space for each control character or line break.
 ///
 /// A failed write is ignored, because there is nowhere left to report it.
 pub fn write_error(err: &mut impl Write, message: impl Display) {
-    let message = message.to_string().replace(char::is_control, " ");
+    let message = clean(&message.to_string());
     let _ = writeln!(err, "poc: {message}");
 }
 
@@ -100,17 +126,24 @@ pub fn write_error(err: &mut impl Write, message: impl Display) {
 fn event_loop(
     app: &mut App,
     screen: &mut impl Screen,
+    worker: &mut impl Worker,
     mut next_event: impl FnMut() -> io::Result<Event>,
 ) -> io::Result<Option<Signal>> {
     loop {
         screen.draw(app)?;
-        match next_event()? {
-            Event::Terminal(event) => {
-                if app.handle_event(&event).is_break() {
-                    return Ok(None);
-                }
-            }
-            Event::Signal(signal) => return Ok(Some(signal)),
+        let event = next_event()?;
+        let signal = match event {
+            Event::Signal(signal) => Some(signal),
+            _ => None,
+        };
+        let flow = app.handle_event(event);
+        let ended = flow.is_break();
+        let (ControlFlow::Break(actions) | ControlFlow::Continue(actions)) = flow;
+        for action in actions {
+            worker.start(action);
+        }
+        if ended {
+            return Ok(signal);
         }
     }
 }
@@ -123,6 +156,16 @@ mod tests {
     use ratatui::layout::Size;
 
     use super::*;
+
+    struct IdleWorker;
+
+    impl Worker for IdleWorker {
+        fn start(&mut self, action: Action) {
+            panic!("{action:?}");
+        }
+
+        fn finish(&mut self) {}
+    }
 
     /// Records the calls of the run loop; `draw_error` makes drawing fail.
     struct FakeScreen<'a> {
@@ -158,8 +201,9 @@ mod tests {
         let mut err = Vec::new();
 
         let code = run(
-            App::new(Size::new(80, 24), Config::default()),
+            App::new(Size::new(80, 24), Config::default(), Library::default()),
             &mut screen,
+            &mut IdleWorker,
             || {
                 calls.borrow_mut().push("read");
                 Ok(events.next().expect("the app reads on after `q`"))
@@ -175,8 +219,8 @@ mod tests {
     #[test]
     fn c_26_control_characters_in_an_error_become_spaces() {
         let mut err = Vec::new();
-        write_error(&mut err, "a\nb\r\nc\x1b[31m\u{85}d");
-        assert_eq!(String::from_utf8(err).unwrap(), "poc: a b  c [31m d\n");
+        write_error(&mut err, "a\nb\r\nc\x1b[31m\u{85}d\u{2028}e\u{202e}f");
+        assert_eq!(String::from_utf8(err).unwrap(), "poc: a b  c [31m d e f\n");
     }
 
     #[test]
@@ -196,8 +240,9 @@ mod tests {
         let mut err = Vec::new();
 
         let code = run(
-            App::new(Size::new(80, 24), Config::default()),
+            App::new(Size::new(80, 24), Config::default(), Library::default()),
             &mut screen,
+            &mut IdleWorker,
             || panic!("the app reads on after a failed draw"),
             &mut err,
         );

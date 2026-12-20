@@ -1,50 +1,24 @@
 //! Acceptance tests of `specs/config-file/requirement.md`.
 
+mod common;
+
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 
-use poc::{App, Config};
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
+use common::{MAIN, TempDir, Tui, assert_one_line, fixture, rows, stderr};
+use poc::{Config, Library};
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{Event, KeyCode};
-use ratatui::layout::Size;
 use ratatui::style::Color;
-
-const MAIN: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/specs/app-shell/main-80x24.txt"
-));
 
 // Each title with its first column and its row, both from 0.
 const PODCASTS: (&str, u16, u16) = ("Podcasts", 2, 1);
 const PLAYER: (&str, u16, u16) = ("Player", 2, 20);
-const HELP: (&str, u16, u16) = ("Help", 22, 8);
+const HELP: (&str, u16, u16) = ("Help", 17, 1);
 
 /// The 80x24 screen after startup with `config` as the file content, and after pressing `keys`.
 fn screen(config: &str, keys: &str) -> Buffer {
-    let mut app = App::new(Size::new(80, 24), Config::parse(config).unwrap());
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
-    for key in keys.chars() {
-        let event = Event::Key(KeyCode::Char(key).into());
-        assert!(app.handle_event(&event).is_continue());
-        terminal.draw(|frame| app.draw(frame)).unwrap();
-    }
-    terminal.backend().buffer().clone()
-}
-
-/// All rows, without spaces at the end.
-fn rows(buffer: &Buffer) -> Vec<String> {
-    (0..buffer.area.height)
-        .map(|y| {
-            let row: String = (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect();
-            row.trim_end().to_owned()
-        })
-        .collect()
+    let mut tui = Tui::new(80, 24, Config::parse(config).unwrap(), Library::default());
+    tui.type_text(keys);
+    tui.buffer().clone()
 }
 
 #[track_caller]
@@ -60,64 +34,6 @@ fn assert_no_background(buffer: &Buffer) {
     assert!(buffer.content.iter().all(|cell| cell.bg == Color::Reset));
 }
 
-/// A new directory that is removed at the end of the test.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    /// `name` must be unique among the tests of this file.
-    fn new(name: &str) -> Self {
-        let name = format!("config-file-{}-{name}", std::process::id());
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-        // Left over when an earlier test process with the same ID was killed.
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    /// Writes `content` to `poc/config.toml` in this directory and returns its path.
-    fn write_config(&self, content: &[u8]) -> String {
-        let path = self.0.join("poc/config.toml");
-        fs::create_dir(self.0.join("poc")).unwrap();
-        fs::write(&path, content).unwrap();
-        path.into_os_string().into_string().unwrap()
-    }
-
-    /// The built program with this directory as `XDG_CONFIG_HOME`.
-    fn poc(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_poc"));
-        command.env("XDG_CONFIG_HOME", &self.0);
-        command
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Runs the program with pipes, and returns stderr after checking stdout and the exit code.
-#[track_caller]
-fn stderr(command: &mut Command, code: i32) -> String {
-    let Output {
-        status,
-        stdout,
-        stderr,
-    } = command.stdin(Stdio::piped()).output().unwrap();
-    let stderr = String::from_utf8(stderr).unwrap();
-    assert_eq!(String::from_utf8_lossy(&stdout), "");
-    assert_eq!(status.code(), Some(code), "{stderr}");
-    stderr
-}
-
-/// Checks that `text` is one whole line that starts with `start`.
-#[track_caller]
-fn assert_one_line(text: &str, start: &str) {
-    assert!(text.starts_with(start), "{text:?}");
-    assert!(text.ends_with('\n'), "{text:?}");
-    assert_eq!(text.lines().count(), 1, "{text:?}");
-}
-
 #[test]
 fn ac_1_empty_file_gives_cyan_titles() {
     let screen = screen("", "");
@@ -130,8 +46,7 @@ fn ac_2_light_theme_gives_blue_titles() {
     let screen = screen("theme = \"light\"", "");
     assert_title(&screen, PODCASTS, Color::Blue);
     assert_title(&screen, PLAYER, Color::Blue);
-    let expected: Vec<&str> = MAIN.lines().map(str::trim_end).collect();
-    assert_eq!(rows(&screen), expected);
+    assert_eq!(rows(&screen), fixture(MAIN));
     assert_no_background(&screen);
 }
 
@@ -164,7 +79,7 @@ fn fr_3_themes_differ_only_in_the_accent_color() {
 fn ac_4_missing_file_is_not_created() {
     let dir = TempDir::new("ac_4");
     assert_eq!(stderr(&mut dir.poc(), 1), "poc: not a terminal\n");
-    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(dir.0.join("config")).unwrap().count(), 0);
 }
 
 #[test]
@@ -209,7 +124,7 @@ fn ac_7_unknown_key_is_reported() {
 #[test]
 fn ac_8_directory_in_place_of_the_file_is_reported() {
     let dir = TempDir::new("ac_8");
-    let path = dir.0.join("poc/config.toml");
+    let path = dir.0.join("config/poc/config.toml");
     fs::create_dir_all(&path).unwrap();
     assert_eq!(
         stderr(&mut dir.poc(), 1),
