@@ -1,0 +1,9 @@
+[package]
+name = "poc"
+version = "0.1.0"
+edition = "2024"
+description = "Podcast player for the terminal"
+publish = false
+
+[dependencies]
+ratatui = "0.30"
