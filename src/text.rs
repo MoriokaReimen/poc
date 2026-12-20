@@ -81,6 +81,15 @@ pub(crate) struct Texts {
     pub(crate) remove_with_files_question: fn(&str, usize) -> String,
     /// Takes a title and a reason.
     pub(crate) cannot_delete: fn(&str, &str) -> String,
+    pub(crate) played: &'static str,
+    /// Short for the volume, before a number in the player panel.
+    pub(crate) vol: &'static str,
+    /// Takes a title and a reason.
+    pub(crate) cannot_play: fn(&str, &str) -> String,
+    pub(crate) unsupported_format: &'static str,
+    pub(crate) file_not_found: &'static str,
+    pub(crate) no_audio_device: &'static str,
+    pub(crate) audio_device_stopped: &'static str,
     /// Takes the size of the terminal and the smallest supported size.
     pub(crate) too_small: fn(Size, Size) -> String,
 }
@@ -142,6 +151,13 @@ const EN: Texts = Texts {
     deleted: |title| format!("Deleted: {title}"),
     remove_with_files_question: |title, count| format!("Remove \"{title}\" and its {count} files?"),
     cannot_delete: |title, reason| format!("Cannot delete {title}: {reason}"),
+    played: "played",
+    vol: "Vol",
+    cannot_play: |title, reason| format!("Cannot play {title}: {reason}"),
+    unsupported_format: "unsupported format",
+    file_not_found: "file not found",
+    no_audio_device: "no audio device",
+    audio_device_stopped: "the audio device has stopped",
     too_small: |size, min| format!("Terminal too small: {size} (need {min})"),
 };
 
@@ -204,6 +220,13 @@ const JA: Texts = Texts {
         format!("「{title}」と{count}個のファイルを削除しますか?")
     },
     cannot_delete: |title, reason| format!("削除できません: {title}: {reason}"),
+    played: "再生済み",
+    vol: "音量",
+    cannot_play: |title, reason| format!("再生できません: {title}: {reason}"),
+    unsupported_format: "対応していない形式です",
+    file_not_found: "ファイルが見つかりません",
+    no_audio_device: "音声デバイスがありません",
+    audio_device_stopped: "音声デバイスが停止しました",
     too_small: |size, min| format!("端末が小さすぎます: {size} ({min} が必要)"),
 };
 
@@ -264,6 +287,13 @@ const ZH_CN: Texts = Texts {
     deleted: |title| format!("文件已删除: {title}"),
     remove_with_files_question: |title, count| format!("删除“{title}”和它的 {count} 个文件?"),
     cannot_delete: |title, reason| format!("无法删除 {title}: {reason}"),
+    played: "已播放",
+    vol: "音量",
+    cannot_play: |title, reason| format!("无法播放 {title}: {reason}"),
+    unsupported_format: "不支持的格式",
+    file_not_found: "找不到文件",
+    no_audio_device: "没有音频设备",
+    audio_device_stopped: "音频设备已停止",
     too_small: |size, min| format!("终端太小: {size} (需要 {min})"),
 };
 

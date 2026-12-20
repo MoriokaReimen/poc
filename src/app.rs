@@ -2,6 +2,7 @@
 
 mod downloads;
 mod help;
+mod player;
 mod podcasts;
 
 use std::ops::ControlFlow;
@@ -12,6 +13,7 @@ use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::Style;
 use ratatui::widgets::{ListState, Paragraph, Tabs};
 
+use self::player::Player;
 use crate::queue::Queue;
 use crate::text::Texts;
 use crate::widgets::{
@@ -41,6 +43,7 @@ pub struct App {
     /// The selection in the Downloads tab.
     downloads: ListState,
     queue: Queue,
+    player: Player,
     /// The size that was last drawn or reported by a resize.
     size: Size,
     theme: Theme,
@@ -77,6 +80,7 @@ impl App {
             episodes: None,
             downloads: ListState::default().with_selected(Some(0)),
             queue: Queue::new(config.download.parallel),
+            player: Player::new(),
             size,
             theme: config.theme,
             texts: config.language.texts(),
@@ -91,7 +95,7 @@ impl App {
     pub fn handle_event(&mut self, event: Event) -> ControlFlow<Vec<Action>, Vec<Action>> {
         match event {
             Event::Terminal(event) => self.handle_terminal_event(&event),
-            Event::Signal(_) => ControlFlow::Break(Vec::new()),
+            Event::Signal(_) => self.quit(),
             event => ControlFlow::Continue(self.handle_result(event)),
         }
     }
@@ -107,7 +111,7 @@ impl App {
             }
             TerminalEvent::Key(key) if key.is_press() => {
                 if self.is_quit(&key) {
-                    return ControlFlow::Break(Vec::new());
+                    return self.quit();
                 }
                 self.message = None;
                 self.handle_key(&key)
@@ -115,6 +119,11 @@ impl App {
             _ => Vec::new(),
         };
         ControlFlow::Continue(actions)
+    }
+
+    /// Ends the app, with the last actions.
+    fn quit(&mut self) -> ControlFlow<Vec<Action>, Vec<Action>> {
+        ControlFlow::Break(self.save_position().into_iter().collect())
     }
 
     /// Handles the result of background work, and keeps the selected item of the Downloads tab.
@@ -149,8 +158,7 @@ impl App {
                 file,
                 result,
             } => self.file_deleted(&title, &file, result),
-            // `handle_event` handles these.
-            Event::Terminal(_) | Event::Signal(_) => Vec::new(),
+            event => self.handle_playback_event(event),
         }
     }
 
@@ -192,13 +200,20 @@ impl App {
         let dialog = self.dialog.take().filter(|_| code == KeyCode::Char('y'));
         match dialog {
             Some(Dialog::RemovePodcast) => self.remove_selected_podcast(),
-            Some(Dialog::DeleteFile { title, file }) => vec![Action::DeleteFile { title, file }],
+            Some(Dialog::DeleteFile { title, file }) => {
+                let mut actions = self.stop_file(&file);
+                actions.push(Action::DeleteFile { title, file });
+                actions
+            }
             _ => Vec::new(),
         }
     }
 
     /// Handles a key while no dialog is open.
     fn handle_main_key(&mut self, code: KeyCode) -> Vec<Action> {
+        if let Some(actions) = self.handle_player_key(code) {
+            return actions;
+        }
         match code {
             KeyCode::Char('?') => self.dialog = Some(Dialog::Help),
             KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
@@ -247,10 +262,8 @@ impl App {
         frame.render_widget(tabs, tab_bar);
         self.draw_content(frame, content);
         let panel = panel(texts.player, self.theme.accent());
-        frame.render_widget(
-            Paragraph::new(texts.nothing_is_playing).block(panel),
-            player,
-        );
+        let text = self.player_text(usize::from(player.width - PANEL_MARGIN));
+        frame.render_widget(Paragraph::new(text).block(panel), player);
         match &self.message {
             Some(message) => {
                 let message = cut(message, usize::from(status.width - 1));

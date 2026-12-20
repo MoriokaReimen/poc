@@ -71,6 +71,16 @@ pub struct ItemState {
     /// When the download finished.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub downloaded_at: Option<DateTime<Utc>>,
+    /// Where to go on playing, in seconds. It is 0 at the start and after playing to the end.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub position: u64,
+    /// When the item was last played to its end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub played_at: Option<DateTime<Utc>>,
+}
+
+fn is_zero(number: &u64) -> bool {
+    *number == 0
 }
 
 impl ItemState {
@@ -261,6 +271,7 @@ mod tests {
             file: Some("1.mp3".to_owned()),
             size: Some(1_200_000),
             downloaded_at: Some("2026-12-20T10:00:00Z".parse().unwrap()),
+            ..ItemState::default()
         };
         let mut expected = example();
         let episode = &mut expected["podcasts"][0]["episodes"][0];
@@ -272,6 +283,40 @@ mod tests {
 
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
         assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    #[test]
+    fn audio_playback_file_format_is_the_one_of_the_spec() {
+        let mut library = library();
+        let state = &mut library.podcasts[0].episodes[0].state;
+        state.position = 754;
+        state.played_at = Some("2026-12-20T10:00:00Z".parse().unwrap());
+        let mut expected = example();
+        let episode = &mut expected["podcasts"][0]["episodes"][0];
+        episode["position"] = json!(754);
+        episode["played_at"] = json!("2026-12-20T10:00:00Z");
+
+        let text = library.to_json();
+
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+        assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    /// `auto-delete` needs the played time of a deleted file.
+    #[test]
+    fn audio_playback_fr_11_position_and_played_time_stay_without_a_file() {
+        let mut state = ItemState {
+            file: Some("1.mp3".to_owned()),
+            position: 5,
+            played_at: Some("2026-12-20T10:00:00Z".parse().unwrap()),
+            ..ItemState::default()
+        };
+        let expected = ItemState {
+            file: None,
+            ..state.clone()
+        };
+        state.forget_file();
+        assert_eq!(state, expected);
     }
 
     #[test]

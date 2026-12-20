@@ -3,11 +3,13 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod audio;
 mod config;
 mod download;
 mod feed;
 mod files;
 mod library;
+mod panics;
 mod queue;
 mod text;
 mod widgets;
@@ -23,6 +25,10 @@ use ratatui::crossterm::event;
 use widgets::clean;
 
 pub use app::App;
+pub use audio::{
+    AudioOutput, AudioPlayer, AudioSource, CHANNELS, PlayError, PlaybackCommand, SAMPLE_RATE,
+    Samples,
+};
 pub use config::{Config, ConfigError, DownloadConfig, Language, Theme};
 pub use download::{DownloadError, DownloadedFile, download};
 pub use feed::{LoadError, load_feed, parse_feed};
@@ -30,6 +36,7 @@ pub use files::{
     app_directory, append_log, load_library, lock_data, prepare_log, prepare_media, save_library,
 };
 pub use library::{Episode, ItemKey, ItemState, Library, Podcast};
+pub use panics::is_panic_contained;
 pub use worker::{Action, BackgroundWorker, Worker};
 
 /// What the run loop waits for.
@@ -75,6 +82,32 @@ pub enum Event {
         file: String,
         /// The reason of the system when the file is still there.
         result: Result<(), String>,
+    },
+    /// The file of a [`PlaybackCommand::Play`] is loaded, and playing has reached this position.
+    PlaybackProgress {
+        /// The ID of the command.
+        id: u64,
+        /// How many [`PlaybackCommand::Seek`]s of this playback were done before. With fewer than
+        /// the app has asked for, the position is out of date.
+        seeks: u64,
+        /// The position in the file in seconds, rounded down.
+        position: u64,
+        /// The length of the file in seconds, rounded down, or `None` when it is unknown.
+        length: Option<u64>,
+    },
+    /// A playback has reached the end of its file.
+    PlaybackEnded {
+        /// The ID of the command.
+        id: u64,
+        /// When it ended.
+        time: DateTime<Utc>,
+    },
+    /// A file cannot be played, or not any further.
+    PlaybackFailed {
+        /// The ID of the command.
+        id: u64,
+        /// The reason.
+        error: PlayError,
     },
 }
 

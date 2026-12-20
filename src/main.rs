@@ -4,9 +4,10 @@
 
 use std::env;
 use std::fmt::Display;
-use std::fs;
-use std::io::{self, IsTerminal, stdout};
+use std::fs::{self, File};
+use std::io::{self, IsTerminal, Write, stdout};
 use std::mem;
+use std::os::fd::AsFd;
 use std::panic;
 use std::process::{self, ExitCode};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -14,12 +15,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use poc::{
-    App, BackgroundWorker, Config, Event, Library, Screen, Signal, app_directory, load_library,
-    lock_data, prepare_log, prepare_media, run, write_error,
+    App, BackgroundWorker, Config, Event, Library, Screen, Signal, app_directory,
+    is_panic_contained, load_library, lock_data, prepare_log, prepare_media, run, write_error,
 };
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::{cursor::Show, event, execute};
 use ratatui::layout::Size;
+use rustix::stdio::dup2_stderr;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
@@ -110,47 +112,64 @@ fn run_in_terminal(
     if let Err(error) = send_signals(sender.clone()) {
         return fail(error, 1);
     }
+    let mut stderr = match mute_stderr() {
+        Ok(stderr) => stderr,
+        Err(error) => return fail(error, 1),
+    };
     match start_terminal() {
         Ok((terminal, size)) => {
             let app = App::new(size, config, library);
-            run_app(app, terminal, worker, sender, events)
+            run_app(app, terminal, worker, sender, events, &mut stderr)
         }
         Err(error) => {
             // The setup may have failed halfway; its own error is the one to report.
             let _ = ratatui::try_restore();
             match signal_soon(events) {
                 Some(signal) => ExitCode::from(signal.exit_code()),
-                None => fail(error, 1),
+                None => fail_on(&mut stderr, error, 1),
             }
         }
     }
 }
 
-/// Runs `app` in the prepared `terminal`, see [`run_in_terminal`].
+/// Hides everything that libraries write to stderr from now on, and returns the real stderr for
+/// the messages of POC. A panic still writes to the real one.
+///
+/// The audio system of Linux writes messages of its own, which would damage the screen (C-23).
+fn mute_stderr() -> io::Result<File> {
+    let real = File::from(io::stderr().as_fd().try_clone_to_owned()?);
+    let hook_stderr = real.try_clone()?;
+    dup2_stderr(File::options().write(true).open("/dev/null")?)?;
+    let default_hook = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        let _ = dup2_stderr(&hook_stderr);
+        default_hook(info);
+    }));
+    Ok(real)
+}
+
+/// Runs `app` in the prepared `terminal`, see [`run_in_terminal`]. Errors go to `stderr`.
 fn run_app(
     app: App,
     terminal: DefaultTerminal,
     mut worker: BackgroundWorker,
     sender: Sender<io::Result<Event>>,
     events: &Receiver<io::Result<Event>>,
+    stderr: &mut File,
 ) -> ExitCode {
     send_terminal_events(sender.clone());
     let mut screen = RealScreen {
         terminal,
         events: sender,
     };
-    let code = run(
-        app,
-        &mut screen,
-        &mut worker,
-        || next_event(events),
-        &mut io::stderr(),
-    );
+    let code = run(app, &mut screen, &mut worker, || next_event(events), stderr);
     // Dropping the terminal writes to stderr when the cursor could not be restored.
     mem::forget(screen);
     match worker.save_error() {
         // C-22, C-23: an error was already written, and a signal writes nothing.
-        Some(reason) if code == 0 => fail(format_args!("Cannot save library: {reason}"), 1),
+        Some(reason) if code == 0 => {
+            fail_on(stderr, format_args!("Cannot save library: {reason}"), 1)
+        }
         _ => ExitCode::from(code),
     }
 }
@@ -219,13 +238,25 @@ fn start_terminal() -> io::Result<(DefaultTerminal, Size)> {
         process::exit(101);
     }));
     let terminal = ratatui::try_init()?;
+    // Around all other hooks, because the one of `try_init` restores the terminal.
+    let hook = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        if !is_panic_contained() {
+            hook(info);
+        }
+    }));
     let size = terminal.size()?;
     Ok((terminal, size))
 }
 
 /// Writes `poc: <message>` to stderr and returns `code`.
 fn fail(message: impl Display, code: u8) -> ExitCode {
-    write_error(&mut io::stderr(), message);
+    fail_on(&mut io::stderr(), message, code)
+}
+
+/// Writes `poc: <message>` to `stderr` and returns `code`.
+fn fail_on(stderr: &mut impl Write, message: impl Display, code: u8) -> ExitCode {
+    write_error(stderr, message);
     ExitCode::from(code)
 }
 

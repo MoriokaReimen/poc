@@ -16,3 +16,11 @@ serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 ureq = "3.6"
 unicode-normalization = "0.1"
+rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
+timestretch = { version = "0.17", default-features = false }
+rustix = { version = "1", default-features = false, features = ["std", "stdio"] }
+rubato = { version = "5", default-features = false, features = ["fft_resampler"] }
+
+# Decoding and changing the speed are too slow for debug builds otherwise.
+[profile.dev.package."*"]
+opt-level = 2
