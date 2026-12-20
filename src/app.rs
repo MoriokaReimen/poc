@@ -5,6 +5,7 @@ mod help;
 mod lists;
 mod player;
 mod podcasts;
+mod updates;
 
 use std::ops::ControlFlow;
 
@@ -15,6 +16,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{ListState, Paragraph, Tabs};
 
 use self::player::Player;
+use self::updates::Updates;
 use crate::queue::Queue;
 use crate::text::Texts;
 use crate::widgets::{
@@ -51,6 +53,7 @@ pub struct App {
     downloads: ListState,
     queue: Queue,
     player: Player,
+    updates: Updates,
     /// The size that was last drawn or reported by a resize.
     size: Size,
     theme: Theme,
@@ -110,6 +113,7 @@ impl App {
             downloads: ListState::default().with_selected(Some(0)),
             queue: Queue::new(config.download.parallel),
             player: Player::new(),
+            updates: Updates::new(config.update),
             size,
             theme: config.theme,
             texts: config.language.texts(),
@@ -157,9 +161,12 @@ impl App {
 
     /// Handles the result of background work, and keeps the selected item of the Downloads tab.
     fn handle_result(&mut self, event: Event) -> Vec<Action> {
-        let selected = self.selected_download().map(|item| item.key);
+        // A download that ends while another tab is open leaves the selection on its row.
+        let follows = self.tab == DOWNLOADS || matches!(event, Event::FeedChecked { .. });
+        let selected = self.selected_download().filter(|_| follows);
+        let selected = selected.map(|item| item.key);
         let actions = self.apply_result(event);
-        if let Some(item) = selected.filter(|_| self.tab == DOWNLOADS) {
+        if let Some(item) = selected {
             self.reselect_download(&item);
         }
         actions
@@ -168,6 +175,8 @@ impl App {
     fn apply_result(&mut self, event: Event) -> Vec<Action> {
         match event {
             Event::FeedLoaded { url, result } => self.feed_loaded(&url, result),
+            Event::Tick(time) => self.tick(time),
+            Event::FeedChecked { id, result } => self.feed_checked(id, result),
             Event::SaveFailed(reason) => {
                 self.show_error(|texts| (texts.cannot_save_library)(&reason))
             }
@@ -272,6 +281,7 @@ impl App {
         match code {
             KeyCode::Char('?') => self.dialog = Some(Dialog::Help),
             KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
+            KeyCode::Char('r') => return self.start_check(true),
             KeyCode::Char(digit @ '1'..='4') => self.tab = usize::from(digit as u8 - b'1'),
             _ => return self.handle_tab_key(code),
         }

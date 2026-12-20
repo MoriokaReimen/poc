@@ -35,6 +35,14 @@ const OUTPUT_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 pub enum Action {
     /// Load the feed at this URL, and answer with [`Event::FeedLoaded`].
     LoadFeed(String),
+    /// Load the feed of a subscribed podcast to look for changes, and answer with
+    /// [`Event::FeedChecked`]. The app never asks for more than four at the same time.
+    CheckFeed {
+        /// Names this request in the event. It is never used again, also not for the same URL.
+        id: u64,
+        /// The URL of the feed.
+        url: String,
+    },
     /// Write this library to `library.json`. Only a failure is answered, with
     /// [`Event::SaveFailed`].
     SaveLibrary(Library),
@@ -160,6 +168,19 @@ impl BackgroundWorker {
         let _ = self.disk.as_ref().map(|disk| disk.send(work));
     }
 
+    /// Starts the thread of an [`Action::CheckFeed`] with the ID `check`, or without one that of an
+    /// [`Action::LoadFeed`].
+    fn load_feed(&self, url: String, check: Option<u64>) {
+        let events = self.events.clone();
+        thread::spawn(move || {
+            let result = load_feed(&url, FEED_TIMEOUT);
+            let _ = events.send(Ok(match check {
+                Some(id) => Event::FeedChecked { id, result },
+                None => Event::FeedLoaded { url, result },
+            }));
+        });
+    }
+
     /// Starts the thread of an [`Action::Download`].
     fn download(&mut self, id: u64, url: String) {
         let stem = format!("{}-{id}", self.name_prefix);
@@ -251,13 +272,8 @@ impl Worker for BackgroundWorker {
     fn start(&mut self, action: Action) {
         // Sending fails only when the receiving thread has ended, and then nobody needs the result.
         match action {
-            Action::LoadFeed(url) => {
-                let events = self.events.clone();
-                thread::spawn(move || {
-                    let result = load_feed(&url, FEED_TIMEOUT);
-                    let _ = events.send(Ok(Event::FeedLoaded { url, result }));
-                });
-            }
+            Action::LoadFeed(url) => self.load_feed(url, None),
+            Action::CheckFeed { id, url } => self.load_feed(url, Some(id)),
             Action::SaveLibrary(library) => {
                 self.work_on_disk(DiskWork::Save(library));
             }

@@ -231,7 +231,7 @@ impl App {
         let items = open.items.iter().filter_map(|key| self.library.item(key));
         let rows = items.map(|item| {
             let state = self.state_text(&item).unwrap_or_default();
-            list_row(false, &clean(item.title), &state, text_width)
+            list_row(item.state.new, &clean(item.title), &state, text_width)
         });
         let list = list(&title, rows.collect(), accent);
         if let Some(items) = &mut self.items {

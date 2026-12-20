@@ -1,5 +1,7 @@
 //! The Podcasts tab: the podcast list, the episode list, and adding and removing podcasts.
 
+use std::mem;
+
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
@@ -40,7 +42,10 @@ impl App {
     fn handle_episodes_key(&mut self, code: KeyCode) -> Vec<Action> {
         let count = self.selected_podcast().map_or(0, |p| p.episodes.len());
         match (&mut self.episodes, code) {
-            (_, KeyCode::Esc) => self.episodes = None,
+            (_, KeyCode::Esc) => {
+                self.episodes = None;
+                return self.remove_marks();
+            }
             (_, KeyCode::Enter | KeyCode::Char('d' | 'p')) => {
                 let item = self.selected_episode();
                 return item.map_or_else(Vec::new, |item| self.handle_item_key(code, item, None));
@@ -51,8 +56,33 @@ impl App {
         Vec::new()
     }
 
+    /// Removes the marks of the new episodes of the selected podcast, and saves the library if there
+    /// were any.
+    fn remove_marks(&mut self) -> Vec<Action> {
+        let index = self.podcasts.selected().unwrap_or(0);
+        let podcast = self.library.podcasts.get_mut(index);
+        let episodes = podcast.into_iter().flat_map(|p| &mut p.episodes);
+        let marks = episodes.filter_map(|e| mem::take(&mut e.state.new).then_some(()));
+        if marks.count() == 0 {
+            return Vec::new();
+        }
+        vec![Action::SaveLibrary(self.library.clone())]
+    }
+
+    /// Selects `item` again after a check for updates may have moved its row.
+    pub(super) fn reselect_episode(&mut self, item: &ItemKey) {
+        let Some(podcast) = self.selected_podcast() else {
+            return;
+        };
+        let mut episodes = podcast.episodes.iter();
+        let index = episodes.position(|e| podcast.item(e).key == *item);
+        if let (Some(episodes), Some(_)) = (&mut self.episodes, index) {
+            episodes.select(index);
+        }
+    }
+
     /// The episode that is selected in the open episode list.
-    fn selected_episode(&self) -> Option<ItemKey> {
+    pub(super) fn selected_episode(&self) -> Option<ItemKey> {
         let selected = self.episodes.as_ref()?.selected()?;
         let podcast = self.selected_podcast()?;
         Some(podcast.item(podcast.episodes.get(selected)?).key)
@@ -113,6 +143,7 @@ impl App {
             return Vec::new();
         };
         select_up_to(&mut self.podcasts, index, self.library.podcasts.len());
+        self.updates.podcast_removed(&podcast.url);
         self.show(&(self.texts.removed)(&podcast.title));
         self.discard_all(&[podcast])
     }
@@ -135,7 +166,8 @@ impl App {
     /// Draws the open list. The library must not be empty.
     pub(super) fn draw_podcasts(&mut self, frame: &mut Frame, area: Rect) {
         let text_width = usize::from(area.width - PANEL_MARGIN);
-        let row = |title: &str, right: &str| list_row(false, &clean(title), right, text_width);
+        let row =
+            |new: bool, title: &str, right: &str| list_row(new, &clean(title), right, text_width);
         let podcast = self.selected_podcast();
         let (title, rows): (String, Vec<String>) = match podcast.filter(|_| self.episodes.is_some())
         {
@@ -144,13 +176,16 @@ impl App {
                     let date = episode.published.map(|time| time.date_naive().to_string());
                     let state = self.state_text(&podcast.item(episode));
                     let right: Vec<String> = state.into_iter().chain(date).collect();
-                    row(&episode.title, &right.join("  "))
+                    row(episode.state.new, &episode.title, &right.join("  "))
                 });
                 (cut(&clean(&podcast.title), text_width), rows.collect())
             }
             None => {
                 let rows = self.library.podcasts.iter();
-                let rows = rows.map(|p| row(&p.title, &p.episodes.len().to_string()));
+                let rows = rows.map(|p| {
+                    let new = p.episodes.iter().any(|e| e.state.new);
+                    row(new, &p.title, &p.episodes.len().to_string())
+                });
                 (self.texts.podcasts.to_owned(), rows.collect())
             }
         };
@@ -161,7 +196,7 @@ impl App {
 }
 
 /// Returns why a feed cannot be loaded, in the language of `texts`.
-fn reason(texts: &Texts, error: &LoadError) -> String {
+pub(super) fn reason(texts: &Texts, error: &LoadError) -> String {
     match error {
         LoadError::Status(status) => format!("HTTP {status}"),
         LoadError::NotAFeed => texts.not_a_feed.to_owned(),

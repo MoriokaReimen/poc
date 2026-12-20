@@ -27,6 +27,8 @@ use signal_hook::iterator::Signals;
 
 /// How long an error waits for the signal that may explain it.
 const SIGNAL_WAIT: Duration = Duration::from_millis(100);
+/// The time between two [`Event::Tick`]s.
+const TICK_INTERVAL: Duration = Duration::from_secs(5);
 
 struct RealScreen {
     terminal: DefaultTerminal,
@@ -158,6 +160,7 @@ fn run_app(
     stderr: &mut File,
 ) -> ExitCode {
     send_terminal_events(sender.clone());
+    send_ticks(sender.clone());
     let mut screen = RealScreen {
         terminal,
         events: sender,
@@ -201,6 +204,16 @@ fn send_terminal_events(events: Sender<io::Result<Event>>) {
             if events.send(event).is_err() || failed {
                 return;
             }
+        }
+    });
+}
+
+/// Sends the time since now to `events` from a thread, at once and then at intervals.
+fn send_ticks(events: Sender<io::Result<Event>>) {
+    let start = Instant::now();
+    thread::spawn(move || {
+        while events.send(Ok(Event::Tick(start.elapsed()))).is_ok() {
+            thread::sleep(TICK_INTERVAL);
         }
     });
 }

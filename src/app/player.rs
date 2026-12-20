@@ -187,7 +187,12 @@ impl App {
         let Some(file) = state.file else {
             return Vec::new();
         };
-        let mut actions: Vec<Action> = self.save_position().into_iter().collect();
+        if let Some(state) = self.library.state_mut(&item) {
+            state.new = false;
+        }
+        let save = self.save_position();
+        let save = save.or_else(|| state.new.then(|| Action::SaveLibrary(self.library.clone())));
+        let mut actions: Vec<Action> = save.into_iter().collect();
         let player = &mut self.player;
         let id = player.next_id;
         player.next_id += 1;
@@ -329,6 +334,10 @@ impl App {
         let mut actions =
             self.show_error(|texts| (texts.cannot_play)(&title, &reason(texts, error)));
         actions.extend(save);
+        if matches!(error, PlayError::NoDevice | PlayError::DeviceStopped) {
+            // Every other item would fail too.
+            self.player.playing_list = None;
+        }
         actions.extend(self.play_next(&item));
         actions
     }
