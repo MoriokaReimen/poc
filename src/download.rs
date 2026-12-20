@@ -9,6 +9,8 @@ use std::time::Duration;
 use ureq::http::{Response, Uri};
 use ureq::{Agent, Body};
 
+use crate::YtDlpError;
+
 /// The endings of audio files that a file name may take over from a URL.
 const ENDINGS: [&str; 8] = ["mp3", "m4a", "mp4", "aac", "ogg", "flac", "wav", "opus"];
 
@@ -28,8 +30,16 @@ pub enum DownloadError {
     Status(u16),
     /// Fewer bytes arrived than the server announced.
     Incomplete,
+    /// `yt-dlp` could not download the track.
+    YtDlp(YtDlpError),
     /// The message of the HTTP library or the system. It may hold control characters.
     Other(String),
+}
+
+impl From<YtDlpError> for DownloadError {
+    fn from(error: YtDlpError) -> Self {
+        Self::YtDlp(error)
+    }
 }
 
 impl From<io::Error> for DownloadError {
@@ -138,7 +148,7 @@ fn copy(
 }
 
 /// Returns an error when the download was cancelled.
-fn check(cancelled: &AtomicBool) -> Result<(), DownloadError> {
+pub(crate) fn check(cancelled: &AtomicBool) -> Result<(), DownloadError> {
     if cancelled.load(Ordering::SeqCst) {
         return Err(DownloadError::Other("cancelled".to_owned()));
     }

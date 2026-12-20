@@ -164,8 +164,9 @@ impl App {
 
     /// Discards the items that no list keeps any more, and saves the library.
     fn discard_unlisted(&mut self) -> Vec<Action> {
-        let removed = self.library.remove_unlisted();
-        self.discard_all(&removed)
+        let podcasts = self.library.remove_unlisted();
+        let tracks = self.library.remove_unlisted_tracks();
+        self.discard_all(&podcasts, &tracks)
     }
 
     /// Asks to which list `item` is added, or says that there is none.

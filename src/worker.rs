@@ -15,9 +15,10 @@ use chrono::Utc;
 use crate::audio::DeviceOutput;
 use crate::download::{file_name, part_name};
 use crate::files::{MEDIA, delete_media};
+use crate::ytdlp::track_file_name;
 use crate::{
-    AudioPlayer, DownloadError, Event, Library, PlaybackCommand, append_log, download, load_feed,
-    save_library,
+    AudioPlayer, DownloadError, DownloadedFile, Event, Library, PlaybackCommand, TrackSource,
+    YtDlp, append_log, download, load_feed, save_library,
 };
 
 /// How long loading a feed may take in total.
@@ -43,6 +44,13 @@ pub enum Action {
         /// The URL of the feed.
         url: String,
     },
+    /// Ask `yt-dlp` for the titles of a track or playlist, and answer with [`Event::TracksLoaded`].
+    LoadTracks {
+        /// The URL as the user entered it. It only names this request in the event.
+        url: String,
+        /// What to load.
+        source: TrackSource,
+    },
     /// Write this library to `library.json`. Only a failure is answered, with
     /// [`Event::SaveFailed`].
     SaveLibrary(Library),
@@ -56,9 +64,18 @@ pub enum Action {
         /// The URL of the audio file.
         url: String,
     },
-    /// Stop the [`Action::Download`] with this ID and delete its `.part` file, without waiting for
-    /// more data. If it has just finished, its file is deleted, so that nothing is left when the
-    /// app ends before it handles [`Event::DownloadFinished`].
+    /// Download the audio of a YouTube track with `yt-dlp`, like [`Action::Download`] and with the
+    /// same events.
+    DownloadTrack {
+        /// As for [`Action::Download`], and different from the IDs of those.
+        id: u64,
+        /// The ID of the video. An invalid one fails and never reaches a command line.
+        track: String,
+    },
+    /// Stop the [`Action::Download`] or [`Action::DownloadTrack`] with this ID and delete its
+    /// `.part` file, without waiting for more data. No process of `yt-dlp` is left after it. If it
+    /// has just finished, its file is deleted, so that nothing is left when the app ends before it
+    /// handles [`Event::DownloadFinished`].
     CancelDownload(u64),
     /// Delete a file in the media directory, and answer with [`Event::FileDeleted`]. A file that
     /// is already gone counts as deleted. A name that leads out of the directory is an error.
@@ -82,6 +99,9 @@ pub trait Worker {
     /// [`Action::SaveLibrary`] is done, and for nothing else. So a removed podcast leaves no files
     /// when the user quits at once, and quitting never waits for a download.
     ///
+    /// Also ends every process of `yt-dlp` that was started, with the processes that those started.
+    /// Their downloads still answer with [`Event::DownloadFinished`].
+    ///
     /// The run loop calls it once, at the end. No action is started after it.
     fn finish(&mut self);
 }
@@ -93,6 +113,9 @@ pub struct BackgroundWorker {
     name_prefix: i64,
     /// Every download that was started and not cancelled, also after its end.
     downloads: HashMap<u64, Running>,
+    yt_dlp: YtDlp,
+    /// Every [`Action::LoadTracks`] that was started, also after its end.
+    loads: Vec<(Arc<AtomicBool>, JoinHandle<()>)>,
     /// The work on files that is done in order, until [`Worker::finish`].
     disk: Option<Sender<DiskWork>>,
     disk_thread: Option<JoinHandle<Option<String>>>,
@@ -107,9 +130,13 @@ struct Running {
     cancelled: Arc<AtomicBool>,
     part: PathBuf,
     file: PathBuf,
+    thread: JoinHandle<()>,
+    /// Whether the thread runs `yt-dlp`. It ends soon after a cancel, and no process is left then.
+    is_yt_dlp: bool,
 }
 
-/// Work on files that must be done in the order of the calls.
+/// Work on files that must be done in the order of the calls. Of saves that wait directly after each
+/// other, only the newest is written.
 enum DiskWork {
     Save(Library),
     Cancel(Running),
@@ -148,6 +175,8 @@ impl BackgroundWorker {
             data_dir,
             name_prefix: Utc::now().timestamp_micros(),
             downloads: HashMap::new(),
+            yt_dlp: YtDlp::default(),
+            loads: Vec::new(),
             disk: Some(disk),
             disk_thread: Some(disk_thread),
             save_error: None,
@@ -155,6 +184,11 @@ impl BackgroundWorker {
             player,
             events,
         }
+    }
+
+    /// Uses `yt_dlp` instead of the default, so that tests can pass in a fake program.
+    pub fn with_yt_dlp(self, yt_dlp: YtDlp) -> Self {
+        Self { yt_dlp, ..self }
     }
 
     /// Returns why the last save failed, or `None` when the library on the disk is up to date.
@@ -166,6 +200,18 @@ impl BackgroundWorker {
 
     fn work_on_disk(&self, work: DiskWork) {
         let _ = self.disk.as_ref().map(|disk| disk.send(work));
+    }
+
+    /// Starts an action that has a thread of its own. Any other does nothing.
+    fn start_thread(&mut self, action: Action) {
+        match action {
+            Action::LoadFeed(url) => self.load_feed(url, None),
+            Action::CheckFeed { id, url } => self.load_feed(url, Some(id)),
+            Action::LoadTracks { url, source } => self.load_tracks(url, source),
+            Action::Download { id, url } => self.download(id, url),
+            Action::DownloadTrack { id, track } => self.download_track(id, track),
+            _ => {}
+        }
     }
 
     /// Starts the thread of an [`Action::CheckFeed`] with the ID `check`, or without one that of an
@@ -181,21 +227,68 @@ impl BackgroundWorker {
         });
     }
 
+    /// Starts the thread of an [`Action::LoadTracks`].
+    fn load_tracks(&mut self, url: String, source: TrackSource) {
+        let (events, yt_dlp) = (self.events.clone(), self.yt_dlp.clone());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let is_cancelled = cancelled.clone();
+        let thread = thread::spawn(move || {
+            let result = yt_dlp.load(&source, &is_cancelled);
+            let _ = events.send(Ok(Event::TracksLoaded { url, result }));
+        });
+        self.loads.push((cancelled, thread));
+    }
+
+    /// The start of the names of all files of the download `id`.
+    fn stem(&self, id: u64) -> String {
+        format!("{}-{id}", self.name_prefix)
+    }
+
     /// Starts the thread of an [`Action::Download`].
     fn download(&mut self, id: u64, url: String) {
-        let stem = format!("{}-{id}", self.name_prefix);
+        let stem = self.stem(id);
+        let name = file_name(&stem, &url);
+        self.start_download(id, &name, false, move |media, cancelled, progress| {
+            // The directory may be gone since the start.
+            fs::create_dir_all(media)?;
+            download(&url, media, &stem, SILENCE, cancelled, progress)
+        });
+    }
+
+    /// Starts the thread of an [`Action::DownloadTrack`].
+    fn download_track(&mut self, id: u64, track: String) {
+        let stem = self.stem(id);
+        let name = track_file_name(&stem);
+        let yt_dlp = self.yt_dlp.clone();
+        self.start_download(id, &name, true, move |media, cancelled, progress| {
+            yt_dlp.download(&track, media, &stem, cancelled, progress)
+        });
+    }
+
+    /// Starts a thread that does `work`, and reports its progress and its result as the download
+    /// `id`. `name` is the final name of the file, and `is_yt_dlp` is as in [`Running`].
+    ///
+    /// `work` gets the media directory, whether it is cancelled, and where to report its progress.
+    fn start_download(
+        &mut self,
+        id: u64,
+        name: &str,
+        is_yt_dlp: bool,
+        work: impl FnOnce(
+            &Path,
+            &AtomicBool,
+            &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<DownloadedFile, DownloadError>
+        + Send
+        + 'static,
+    ) {
         let media = self.data_dir.join(MEDIA);
+        let (part, file) = (media.join(part_name(&self.stem(id))), media.join(name));
         let cancelled = Arc::new(AtomicBool::new(false));
-        let running = Running {
-            cancelled: cancelled.clone(),
-            part: media.join(part_name(&stem)),
-            file: media.join(file_name(&stem, &url)),
-        };
-        self.downloads.insert(id, running);
-        let events = self.events.clone();
-        thread::spawn(move || {
+        let (is_cancelled, events) = (cancelled.clone(), self.events.clone());
+        let thread = thread::spawn(move || {
             let mut last_sent: Option<Instant> = None;
-            let progress = |received, total| {
+            let mut progress = |received, total| {
                 if last_sent.is_none_or(|time| time.elapsed() >= PROGRESS_INTERVAL) {
                     last_sent = Some(Instant::now());
                     let _ = events.send(Ok(Event::DownloadProgress {
@@ -205,13 +298,33 @@ impl BackgroundWorker {
                     }));
                 }
             };
-            // The directory may be gone since the start.
-            let result = fs::create_dir_all(&media)
-                .map_err(DownloadError::from)
-                .and_then(|()| download(&url, &media, &stem, SILENCE, &cancelled, progress));
+            let result = work(&media, &is_cancelled, &mut progress);
             let time = Utc::now();
             let _ = events.send(Ok(Event::DownloadFinished { id, time, result }));
         });
+        let running = Running {
+            cancelled,
+            part,
+            file,
+            thread,
+            is_yt_dlp,
+        };
+        self.downloads.insert(id, running);
+    }
+
+    /// Ends every `yt-dlp` at the same time, and waits until none is left.
+    fn stop_yt_dlp(&mut self) {
+        let downloads = self.downloads.drain().map(|(_, running)| running);
+        let downloads = downloads.filter(|running| running.is_yt_dlp);
+        let downloads = downloads.map(|running| (running.cancelled, running.thread));
+        let threads: Vec<_> = self.loads.drain(..).chain(downloads).collect();
+        for (cancelled, _) in &threads {
+            cancelled.store(true, Ordering::SeqCst);
+        }
+        for (_, thread) in threads {
+            // A panic ends the program in its hook.
+            let _ = thread.join();
+        }
     }
 }
 
@@ -235,17 +348,18 @@ fn work_on_disk(
     events: &Sender<io::Result<Event>>,
 ) -> Option<String> {
     let mut last_error = None;
-    for work in work {
-        match work {
-            DiskWork::Save(library) => {
-                last_error = save_library(data_dir, &library)
-                    .err()
-                    .map(|error| error.to_string());
-                if let Some(reason) = &last_error {
-                    let _ = events.send(Ok(Event::SaveFailed(reason.clone())));
-                }
+    // Work that was already taken out to look whether it is another save.
+    let mut next = None;
+    while let Some(current) = next.take().or_else(|| work.recv().ok()) {
+        if matches!(current, DiskWork::Save(_)) {
+            next = work.try_recv().ok();
+            if matches!(next, Some(DiskWork::Save(_))) {
+                continue;
             }
-            DiskWork::Cancel(running) => cancel(&running),
+        }
+        match current {
+            DiskWork::Save(library) => last_error = save(data_dir, &library, events),
+            DiskWork::Cancel(running) => cancel(running),
             DiskWork::Delete { title, file } => {
                 let result = delete_media(data_dir, &file).map_err(|error| error.to_string());
                 let _ = events.send(Ok(Event::FileDeleted {
@@ -259,9 +373,20 @@ fn work_on_disk(
     last_error
 }
 
-/// Stops a download and deletes its file, whatever the download does at the same time.
-fn cancel(running: &Running) {
-    running.cancelled.store(true, Ordering::SeqCst);
+/// Writes `library`. A failure is reported to `events`, and its reason is returned.
+fn save(data_dir: &Path, library: &Library, events: &Sender<io::Result<Event>>) -> Option<String> {
+    let reason = save_library(data_dir, library).err()?.to_string();
+    let _ = events.send(Ok(Event::SaveFailed(reason.clone())));
+    Some(reason)
+}
+
+/// Deletes the file of a download that was told to stop, whatever the download does at the same
+/// time.
+fn cancel(running: Running) {
+    if running.is_yt_dlp {
+        // It deletes every unfinished file itself.
+        let _ = running.thread.join();
+    }
     // In this order: without the `.part` file, the download cannot create the final one any more.
     // Usually one of them is missing, and the next start deletes a `.part` file that is left.
     let _ = fs::remove_file(&running.part);
@@ -272,17 +397,21 @@ impl Worker for BackgroundWorker {
     fn start(&mut self, action: Action) {
         // Sending fails only when the receiving thread has ended, and then nobody needs the result.
         match action {
-            Action::LoadFeed(url) => self.load_feed(url, None),
-            Action::CheckFeed { id, url } => self.load_feed(url, Some(id)),
+            Action::LoadFeed(_)
+            | Action::CheckFeed { .. }
+            | Action::LoadTracks { .. }
+            | Action::Download { .. }
+            | Action::DownloadTrack { .. } => self.start_thread(action),
             Action::SaveLibrary(library) => {
                 self.work_on_disk(DiskWork::Save(library));
             }
             Action::Log(message) => {
                 let _ = self.log.send(message);
             }
-            Action::Download { id, url } => self.download(id, url),
             Action::CancelDownload(id) => {
                 if let Some(running) = self.downloads.remove(&id) {
+                    // At once, also when the saving thread is busy.
+                    running.cancelled.store(true, Ordering::SeqCst);
                     self.work_on_disk(DiskWork::Cancel(running));
                 }
             }
@@ -296,6 +425,7 @@ impl Worker for BackgroundWorker {
     }
 
     fn finish(&mut self) {
+        self.stop_yt_dlp();
         // Without a sender, the thread ends after the last work.
         self.disk = None;
         if let Some(disk_thread) = self.disk_thread.take() {

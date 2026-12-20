@@ -33,6 +33,12 @@ pub struct Library {
     /// URL of a subscribed podcast.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kept_podcasts: Vec<Podcast>,
+    /// The tracks from YouTube, in the order they were added. No two have the same ID.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<Track>,
+    /// Removed tracks that are in a list. None of them is also in `tracks`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept_tracks: Vec<Track>,
     /// The lists of the user, in the order they were created.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lists: Vec<List>,
@@ -71,6 +77,18 @@ pub struct Episode {
     /// The URL of the audio file.
     pub audio_url: String,
     /// What POC knows about the audio file of the episode.
+    #[serde(flatten)]
+    pub state: ItemState,
+}
+
+/// A track from YouTube.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Track {
+    /// The ID of the video.
+    pub id: String,
+    /// The title from YouTube. It may hold control characters.
+    pub title: String,
+    /// What POC knows about the audio file of the track.
     #[serde(flatten)]
     pub state: ItemState,
 }
@@ -128,6 +146,11 @@ pub enum ItemKey {
         /// The ID of the episode, which is unique only in its podcast.
         id: String,
     },
+    /// A track from YouTube, also a removed one when it is in a list.
+    Track {
+        /// The ID of the video.
+        track: String,
+    },
 }
 
 /// An item of the library, with what downloads need to know about it.
@@ -135,7 +158,7 @@ pub(crate) struct Item<'a> {
     pub(crate) key: ItemKey,
     /// It may hold control characters.
     pub(crate) title: &'a str,
-    /// The URL of the audio file.
+    /// The URL of the audio file, or the ID of the track.
     pub(crate) url: &'a str,
     pub(crate) state: &'a ItemState,
 }
@@ -155,10 +178,30 @@ impl Podcast {
     }
 }
 
+impl Track {
+    /// Returns the track as an item.
+    pub(crate) fn item(&self) -> Item<'_> {
+        Item {
+            key: ItemKey::Track {
+                track: self.id.clone(),
+            },
+            title: &self.title,
+            url: &self.id,
+            state: &self.state,
+        }
+    }
+}
+
 impl Library {
     /// The item that `key` names, or `None` when it is no longer in the library.
     pub(crate) fn item(&self, key: &ItemKey) -> Option<Item<'_>> {
-        let ItemKey::Episode { podcast, id } = key;
+        let (podcast, id) = match key {
+            ItemKey::Episode { podcast, id } => (podcast, id),
+            ItemKey::Track { track } => {
+                let mut tracks = self.tracks.iter().chain(&self.kept_tracks);
+                return tracks.find(|t| t.id == *track).map(Track::item);
+            }
+        };
         let mut podcasts = self.podcasts.iter().chain(&self.kept_podcasts);
         let podcast = podcasts.find(|p| p.url == *podcast)?;
         let episode = podcast.episodes.iter().find(|e| e.id == *id)?;
@@ -167,7 +210,13 @@ impl Library {
 
     /// The state of the item that `key` names, see [`Library::item`].
     pub(crate) fn state_mut(&mut self, key: &ItemKey) -> Option<&mut ItemState> {
-        let ItemKey::Episode { podcast, id } = key;
+        let (podcast, id) = match key {
+            ItemKey::Episode { podcast, id } => (podcast, id),
+            ItemKey::Track { track } => {
+                let mut tracks = self.tracks.iter_mut().chain(&mut self.kept_tracks);
+                return tracks.find(|t| t.id == *track).map(|t| &mut t.state);
+            }
+        };
         let mut podcasts = self.podcasts.iter_mut().chain(&mut self.kept_podcasts);
         let podcast = podcasts.find(|p| p.url == *podcast)?;
         let episode = podcast.episodes.iter_mut().find(|e| e.id == *id)?;
@@ -178,21 +227,22 @@ impl Library {
     pub(crate) fn states_mut(&mut self) -> impl Iterator<Item = &mut ItemState> {
         let podcasts = self.podcasts.iter_mut().chain(&mut self.kept_podcasts);
         let episodes = podcasts.flat_map(|p| &mut p.episodes);
-        episodes.map(|episode| &mut episode.state)
+        let tracks = self.tracks.iter_mut().chain(&mut self.kept_tracks);
+        let tracks = tracks.map(|track| &mut track.state);
+        episodes.map(|episode| &mut episode.state).chain(tracks)
     }
 
     /// The downloaded items, the newest download first.
     pub(crate) fn downloaded(&self) -> Vec<Item<'_>> {
-        let mut items: Vec<Item> = self
-            .podcasts
-            .iter()
-            .chain(&self.kept_podcasts)
-            .flat_map(|podcast| {
-                let episodes = podcast.episodes.iter();
-                let downloaded = episodes.filter(|episode| episode.state.file.is_some());
-                downloaded.map(|episode| podcast.item(episode))
-            })
-            .collect();
+        let podcasts = self.podcasts.iter().chain(&self.kept_podcasts);
+        let episodes = podcasts.flat_map(|podcast| {
+            let episodes = podcast.episodes.iter();
+            let downloaded = episodes.filter(|episode| episode.state.file.is_some());
+            downloaded.map(|episode| podcast.item(episode))
+        });
+        let tracks = self.tracks.iter().chain(&self.kept_tracks);
+        let tracks = tracks.filter(|track| track.state.file.is_some());
+        let mut items: Vec<Item> = episodes.chain(tracks.map(Track::item)).collect();
         items.sort_by_key(|item| Reverse(item.state.downloaded_at));
         items
     }
@@ -282,6 +332,51 @@ impl Library {
         listed.retain(|podcast| !podcast.episodes.is_empty());
         others.retain(|podcast| !podcast.episodes.is_empty());
         self.kept_podcasts = listed;
+        others
+    }
+
+    /// Adds those of `tracks` that are new at the end of the tracks, and returns their keys in order.
+    ///
+    /// A track that was kept becomes one of the tracks again: it counts as new, and gets the new
+    /// title but keeps its state.
+    pub(crate) fn add_tracks(&mut self, tracks: Vec<Track>) -> Vec<ItemKey> {
+        let mut added = Vec::new();
+        for mut track in tracks {
+            if self.tracks.iter().any(|known| known.id == track.id) {
+                continue;
+            }
+            let kept = self.kept_tracks.iter().position(|kept| kept.id == track.id);
+            if let Some(index) = kept {
+                track.state = self.kept_tracks.remove(index).state;
+            }
+            added.push(track.item().key);
+            self.tracks.push(track);
+        }
+        added
+    }
+
+    /// Removes the track at `index`, but keeps it for the lists if one of them holds it.
+    ///
+    /// Returns the track when it is no longer in the library, so that the caller must discard its
+    /// file. Returns `None` when it is kept or there is no such track.
+    pub(crate) fn remove_track(&mut self, index: usize) -> Option<Track> {
+        if index >= self.tracks.len() {
+            return None;
+        }
+        let track = self.tracks.remove(index);
+        if self.is_listed(&track.item().key) {
+            self.kept_tracks.push(track);
+            return None;
+        }
+        Some(track)
+    }
+
+    /// Removes the kept tracks that are no longer in any list, and returns them. The caller must
+    /// discard their files.
+    pub(crate) fn remove_unlisted_tracks(&mut self) -> Vec<Track> {
+        let kept = mem::take(&mut self.kept_tracks).into_iter();
+        let (listed, others) = kept.partition(|track| self.is_listed(&track.item().key));
+        self.kept_tracks = listed;
         others
     }
 
@@ -816,5 +911,159 @@ mod tests {
         broken.lists[0].items.push(key("a", "3"));
         // `1` is also in the other list, and stays in both.
         assert_eq!(Library::parse(&broken.to_json()), Ok(with_lists()));
+    }
+
+    fn track(id: &str) -> Track {
+        Track {
+            id: id.to_owned(),
+            title: format!("Song {id}"),
+            state: ItemState::default(),
+        }
+    }
+
+    /// The track with the file `t-<id>` and a position.
+    fn with_state(mut track: Track) -> Track {
+        track.state = ItemState {
+            file: Some(format!("t-{}", track.id)),
+            position: 5,
+            ..ItemState::default()
+        };
+        track
+    }
+
+    fn track_key(id: &str) -> ItemKey {
+        ItemKey::Track {
+            track: id.to_owned(),
+        }
+    }
+
+    /// The tracks `a` to `c` with a state, and a list with `b` and an episode with the same ID.
+    fn with_tracks() -> Library {
+        Library {
+            podcasts: vec![podcast("a", &["b"])],
+            tracks: ["a", "b", "c"].map(|id| with_state(track(id))).into(),
+            lists: vec![list("L", &[key("a", "b"), track_key("b")])],
+            ..Library::default()
+        }
+    }
+
+    /// The library of [`with_tracks`] after removing `b`.
+    fn with_kept_track() -> Library {
+        Library {
+            tracks: ["a", "c"].map(|id| with_state(track(id))).into(),
+            kept_tracks: vec![with_state(track("b"))],
+            ..with_tracks()
+        }
+    }
+
+    #[test]
+    fn youtube_music_download_file_format_is_the_one_of_the_spec() {
+        let mut library = Library {
+            tracks: vec![track("a-_1"), track("b")],
+            ..Library::default()
+        };
+        library.tracks[1].state.file = Some("1.m4a".to_owned());
+        let text = library.to_json();
+        let json: Value = serde_json::from_str(&text).unwrap();
+        let expected = json!([
+            {"id": "a-_1", "title": "Song a-_1"},
+            {"id": "b", "title": "Song b", "file": "1.m4a"}
+        ]);
+        assert_eq!(json["tracks"], expected);
+        assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    #[test]
+    fn youtube_music_download_list_with_tracks_survives_a_round_trip() {
+        for library in [with_tracks(), with_kept_track()] {
+            assert_eq!(Library::parse(&library.to_json()), Ok(library));
+        }
+        let mut broken = with_tracks();
+        broken.lists[0].items.push(track_key("none"));
+        broken.lists[0].items.push(track_key("b"));
+        assert_eq!(Library::parse(&broken.to_json()), Ok(with_tracks()));
+    }
+
+    #[test]
+    fn youtube_music_download_fr_14_tracks_are_items_of_the_library() {
+        let mut library = with_kept_track();
+        for id in ["a", "b"] {
+            let item = library.item(&track_key(id)).expect("it is there");
+            assert_eq!(
+                (item.key, item.title),
+                (track_key(id), &*format!("Song {id}"))
+            );
+            library.state_mut(&track_key(id)).unwrap().position = 9;
+            assert_eq!(library.item(&track_key(id)).unwrap().state.position, 9);
+        }
+        assert!(library.item(&track_key("none")).is_none());
+        assert!(library.state_mut(&track_key("none")).is_none());
+        // The episode with the same ID is another item.
+        assert_eq!(library.item(&key("a", "b")).unwrap().state.position, 5);
+        assert_eq!(library.states_mut().count(), 4);
+    }
+
+    #[test]
+    fn youtube_music_download_fr_7_downloaded_tracks_are_sorted_with_the_episodes() {
+        let mut library = with_kept_track();
+        for (item, day) in [
+            (track_key("a"), 11),
+            (key("a", "b"), 12),
+            (track_key("b"), 13),
+            (track_key("c"), 14),
+        ] {
+            let time = format!("2026-12-{day}T10:00:00Z").parse().unwrap();
+            library.state_mut(&item).unwrap().downloaded_at = Some(time);
+        }
+        library.state_mut(&track_key("c")).unwrap().forget_file();
+        let keys: Vec<_> = library.downloaded().into_iter().map(|i| i.key).collect();
+        assert_eq!(keys, [track_key("b"), key("a", "b"), track_key("a")]);
+    }
+
+    #[test]
+    fn youtube_music_download_fr_5_only_new_tracks_are_added() {
+        let mut library = with_tracks();
+        let new = ["d", "b", "e", "d"].map(track);
+        assert_eq!(
+            library.add_tracks(new.into()),
+            [track_key("d"), track_key("e")]
+        );
+        let mut expected = with_tracks();
+        expected.tracks.extend([track("d"), track("e")]);
+        assert_eq!(library, expected);
+        assert_eq!(library.add_tracks(Vec::new()), []);
+    }
+
+    #[test]
+    fn youtube_music_download_fr_15_kept_track_returns_with_its_state() {
+        let mut library = with_kept_track();
+        let mut new = track("b");
+        new.title = "New title".to_owned();
+        assert_eq!(library.add_tracks(vec![new]), [track_key("b")]);
+        assert_eq!(library.kept_tracks, []);
+        let mut expected = with_state(track("b"));
+        expected.title = "New title".to_owned();
+        assert_eq!(library.tracks[2], expected);
+    }
+
+    #[test]
+    fn youtube_music_download_fr_15_removed_track_stays_for_its_lists() {
+        let mut library = with_tracks();
+        assert_eq!(library.remove_track(1), None);
+        assert_eq!(library, with_kept_track());
+        assert_eq!(library.remove_track(1), Some(with_state(track("c"))));
+        assert_eq!(library.remove_track(1), None);
+        assert_eq!(library.tracks, [with_state(track("a"))]);
+    }
+
+    #[test]
+    fn youtube_music_download_fr_15_kept_track_goes_with_its_last_list() {
+        let mut library = with_kept_track();
+        assert_eq!(library.remove_unlisted_tracks(), []);
+        assert_eq!(library, with_kept_track());
+        library.lists.clear();
+        assert_eq!(library.remove_unlisted_tracks(), [with_state(track("b"))]);
+        assert_eq!(library.kept_tracks, []);
+        assert_eq!(library.tracks, with_kept_track().tracks);
     }
 }
