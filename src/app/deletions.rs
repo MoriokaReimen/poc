@@ -38,6 +38,16 @@ impl Deletions {
         }
     }
 
+    /// The size limit of all files together in MB, when auto-delete is on and has one.
+    pub(super) fn limit_mb(&self) -> Option<u64> {
+        let AutoDeleteConfig {
+            enabled,
+            max_total_mb,
+            ..
+        } = self.config;
+        (enabled && max_total_mb > 0).then_some(max_total_mb)
+    }
+
     fn files(&self) -> Vec<String> {
         let running = self.running.iter();
         running.map(|deletion| deletion.file.clone()).collect()

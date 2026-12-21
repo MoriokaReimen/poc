@@ -49,21 +49,32 @@ pub(crate) enum Part {
     Error,
     /// [`BANNER`] (FR-6).
     Banner,
+    /// The sound meter in the player panel (charts FR-4).
+    Meter,
+}
+
+/// The style of `part` in the `scifi` theme.
+fn scifi_style(part: Part) -> Style {
+    match part {
+        Part::Title => Style::new().fg(CYAN).bold(),
+        Part::Screen => Style::new().fg(TEXT).bg(BACKGROUND),
+        Part::Border => Style::new().fg(CYAN),
+        Part::TabNumber | Part::Played | Part::Banner | Part::Meter => Style::new().fg(MAGENTA),
+        Part::Error => Style::new().fg(RED),
+    }
 }
 
 impl Theme {
-    /// The style of `part` in this theme. In `dark` and `light`, only [`Part::Title`] has a
-    /// color, the accent color (C-10); everything else keeps the colors of the terminal.
+    /// The style of `part` in this theme. In `dark` and `light`, only [`Part::Title`] and
+    /// [`Part::Meter`] have a color, the accent color (C-10); everything else keeps the colors of
+    /// the terminal.
     pub(crate) fn style(self, part: Part) -> Style {
-        let scifi = self == Self::Scifi;
+        if self == Self::Scifi {
+            return scifi_style(part);
+        }
         match part {
-            Part::Title if scifi => Style::new().fg(self.accent()).bold(),
-            Part::Title => Style::new().fg(self.accent()),
-            _ if !scifi => Style::new(),
-            Part::Screen => Style::new().fg(TEXT).bg(BACKGROUND),
-            Part::Border => Style::new().fg(CYAN),
-            Part::TabNumber | Part::Played | Part::Banner => Style::new().fg(MAGENTA),
-            Part::Error => Style::new().fg(RED),
+            Part::Title | Part::Meter => Style::new().fg(self.accent()),
+            _ => Style::new(),
         }
     }
 

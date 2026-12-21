@@ -138,6 +138,17 @@ pub enum Event {
         /// When it ended.
         time: DateTime<Utc>,
     },
+    /// How loud each frequency band of the sound of a [`PlaybackCommand::Play`] is right now, after
+    /// the speed change and before the volume (charts FR-2). Sent at least 10 times per second of
+    /// played sound.
+    SoundLevels {
+        /// The ID of the command.
+        id: u64,
+        /// The level of each of the 16 bands in dB, the lowest band first. The bands are spaced
+        /// evenly on a logarithmic scale from 60 Hz to 16,000 Hz; 0 dB is the loudest possible
+        /// sample, and a band without sound is below -60 dB.
+        levels: [f32; 16],
+    },
     /// A file cannot be played, or not any further.
     PlaybackFailed {
         /// The ID of the command.
@@ -187,9 +198,9 @@ pub trait Screen {
 /// Runs `app` until the user quits, or a signal or an error ends it, and returns the exit code.
 ///
 /// Draws on `screen` at the start and after each event from `next_event`, which blocks until an
-/// event arrives. Only [`Event::Tick`] and mouse moves never change the screen, so nothing is drawn
-/// after them. `screen` is restored exactly once, also after an error. Only then is an error
-/// written to `err`, as one line `poc: <message>`.
+/// event arrives. Mouse moves and [`Event::Tick`]s within the same second never change the screen,
+/// so nothing is drawn after them. `screen` is restored exactly once, also after an error. Only
+/// then is an error written to `err`, as one line `poc: <message>`.
 ///
 /// `worker` gets the actions of the app, also those of its last event, and is always finished
 /// exactly once before this function returns.
@@ -226,11 +237,11 @@ pub fn write_error(err: &mut impl Write, message: impl Display) {
     let _ = writeln!(err, "poc: {message}");
 }
 
-/// Whether `event` never changes the screen: a tick, or a move of the mouse, which terminals
-/// report often.
-fn is_idle(event: &Event) -> bool {
+/// Whether `event` never changes the screen of `app`: a tick within the same second, or a move of
+/// the mouse, which terminals report often.
+fn is_idle(app: &App, event: &Event) -> bool {
     match event {
-        Event::Tick(_) => true,
+        Event::Tick(time) => !app.is_new_second(*time),
         Event::Terminal(event::Event::Mouse(mouse)) => mouse.kind == event::MouseEventKind::Moved,
         _ => false,
     }
@@ -249,7 +260,7 @@ fn event_loop(
             screen.draw(app)?;
         }
         let event = next_event()?;
-        changed = !is_idle(&event);
+        changed = !is_idle(app, &event);
         let signal = match event {
             Event::Signal(signal) => Some(signal),
             _ => None,
@@ -366,6 +377,41 @@ mod tests {
 
         assert_eq!(code, 0);
         assert_eq!(*calls.borrow(), ["draw", "read", "read", "restore"]);
+    }
+
+    /// charts FR-4, FR-7: the sound meter and the speed chart change with these events, so the
+    /// screen is drawn after each of them.
+    #[test]
+    fn charts_ticks_and_sound_levels_redraw() {
+        let calls = RefCell::new(Vec::new());
+        let mut screen = FakeScreen {
+            calls: &calls,
+            draw_error: None,
+        };
+        let mut events = [
+            Event::Tick(Duration::from_secs(1)),
+            Event::SoundLevels {
+                id: 0,
+                levels: [0.0; 16],
+            },
+            Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
+        ]
+        .into_iter();
+
+        let code = run(
+            App::new(Size::new(80, 24), Config::default(), Library::default()),
+            &mut screen,
+            &mut IdleWorker,
+            || {
+                calls.borrow_mut().push("read");
+                Ok(events.next().expect("the app reads on after `q`"))
+            },
+            &mut Vec::new(),
+        );
+
+        assert_eq!(code, 0);
+        let expected = ["draw", "read", "draw", "read", "draw", "read", "restore"];
+        assert_eq!(*calls.borrow(), expected);
     }
 
     #[test]

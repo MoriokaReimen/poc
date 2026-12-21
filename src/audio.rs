@@ -6,6 +6,7 @@
 mod converter;
 mod device;
 mod input;
+mod meter;
 mod mp4;
 mod player;
 mod source;

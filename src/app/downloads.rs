@@ -3,15 +3,18 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::widgets::{List, Paragraph};
 
+use super::charts::{sparkline, speed_text, storage_text};
 use super::tracks::yt_dlp_reason;
-use super::{App, Dialog};
+use super::{App, Dialog, guided};
 use crate::library::Item;
-use crate::queue::{Download, DownloadState, progress_text, size_text};
+use crate::queue::{Download, DownloadState, progress_gauge, progress_text, size_text};
 use crate::text::Texts;
 use crate::theme::icon;
-use crate::widgets::{PANEL_MARGIN, clean, list, list_row, move_selection, track_row};
+use crate::widgets::{clean, list_row, move_selection, panel, spread, track_row, width};
 use crate::{Action, DownloadError, DownloadedFile, Event, ItemKey, Podcast, Track};
 
 impl App {
@@ -148,7 +151,8 @@ impl App {
                 received,
                 total,
             } => {
-                self.queue.progress(id, received, total);
+                let added = self.queue.progress(id, received, total);
+                self.speeds.add(added);
                 Vec::new()
             }
             Event::DownloadFinished { id, time, result } => {
@@ -197,6 +201,9 @@ impl App {
         time: DateTime<Utc>,
         file: DownloadedFile,
     ) -> Vec<Action> {
+        // The worker may have left out the last progress (charts FR-7).
+        let rest = self.queue.progress(id, file.size, Some(file.size));
+        self.speeds.add(rest);
         let item = self.queue.finish(id);
         let found = item.and_then(|item| Some((self.library.state_mut(&item)?, item)));
         let Some((state, item)) = found else {
@@ -251,22 +258,71 @@ impl App {
         Some(format!("{icon} {text}"))
     }
 
-    /// Draws the Downloads tab. There must be a download.
+    /// Draws the Downloads tab: the list, or what to do while it is empty, on all rows but the
+    /// last three, then an empty row and the speed and storage charts (charts FR-5).
     pub(super) fn draw_downloads(&mut self, frame: &mut Frame, area: Rect) {
-        let text_width = usize::from(area.width - PANEL_MARGIN);
-        let rows = self.listed_downloads().into_iter().map(|item| {
-            let right = match item.state.file {
-                Some(_) => {
-                    let size = size_text(item.state.size.unwrap_or(0));
-                    Some(format!("{} {size}", icon::DONE))
-                }
-                None => self.state_text(&item),
-            };
-            item_row(&item, &right.unwrap_or_default(), text_width)
-        });
-        let list = list(self.texts.downloads, rows.collect(), self.theme);
-        frame.render_stateful_widget(list, area, &mut self.downloads);
+        let texts = self.texts;
+        let block = panel(texts.downloads, self.theme);
+        let inside = block.inner(area);
+        frame.render_widget(block, area);
+        let [rows, _, speed, storage] = inside.layout(&Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ]));
+        self.hits.list = rows;
+        let text_width = usize::from(inside.width);
+        let listed = self.listed_downloads();
+        if listed.is_empty() {
+            let text = guided(texts.no_downloads, texts.downloads_guide);
+            frame.render_widget(Paragraph::new(text), rows);
+        } else {
+            let rows_text = listed.iter().map(|item| {
+                let right = self.download_text(item).unwrap_or_default();
+                item_row(item, &right, text_width)
+            });
+            let list =
+                List::new(rows_text.collect::<Vec<_>>()).highlight_style(Style::new().reversed());
+            frame.render_stateful_widget(list, rows, &mut self.downloads);
+        }
+        let seconds = self.speeds.seconds();
+        let speed_row = spread(
+            &chart_label(texts.speed, &sparkline(&seconds)),
+            &speed_text(seconds[seconds.len() - 1]),
+            text_width,
+        );
+        frame.render_widget(speed_row, speed);
+        let total = self.library.with_files();
+        let total = total
+            .map(|item| u128::from(item.state.size.unwrap_or(0)))
+            .sum();
+        let limit = self.deletions.limit_mb();
+        let storage_row = chart_label(texts.storage, &storage_text(total, limit));
+        frame.render_widget(storage_row, storage);
     }
+
+    /// The right-hand text of `item` in the Downloads tab.
+    fn download_text(&self, item: &Item) -> Option<String> {
+        if item.state.file.is_some() {
+            let size = size_text(item.state.size.unwrap_or(0));
+            return Some(format!("{} {size}", icon::DONE));
+        }
+        match self.queue.state(&item.key) {
+            Some(DownloadState::Running { received, total }) => Some(format!(
+                "{} {}",
+                icon::DOWNLOADING,
+                progress_gauge(received, total)
+            )),
+            _ => self.state_text(item),
+        }
+    }
+}
+
+/// Returns `label` with `chart` after it from the 10th cell on (charts FR-6, FR-9).
+fn chart_label(label: &str, chart: &str) -> String {
+    let gap = " ".repeat(9usize.saturating_sub(width(label)));
+    format!("{label}{gap}{chart}")
 }
 
 /// Returns the row of `item`: a track has the marker `♪`, an episode the marker of [`list_row`].
