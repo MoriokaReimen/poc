@@ -1,6 +1,7 @@
 //! The key hints in the status line (easy-controls FR-1 to FR-4).
 
-use super::{ABOUT, App, DOWNLOADS, LISTS, PODCASTS};
+use super::App;
+use super::tab::Tab;
 use crate::widgets::width;
 
 /// A key and its description in the help dialog.
@@ -13,13 +14,13 @@ impl App {
         let t = self.texts;
         let (enter, add, remove) = (("Enter", t.open_or_play), ("a", t.add), ("x", t.remove));
         match self.tab {
-            PODCASTS => self.podcast_hints(),
-            LISTS => self.list_hints(),
-            DOWNLOADS if self.listed_downloads().is_empty() => Vec::new(),
-            DOWNLOADS => vec![enter, remove],
-            ABOUT => Vec::new(),
-            _ if self.library.tracks.is_empty() => vec![add],
-            _ => vec![enter, ("d", t.download), ("p", t.add_to_list), add, remove],
+            Tab::Podcasts => self.podcast_hints(),
+            Tab::Lists => self.list_hints(),
+            Tab::Tracks if self.library.tracks.is_empty() => vec![add],
+            Tab::Tracks => vec![enter, ("d", t.download), ("p", t.add_to_list), add, remove],
+            Tab::Downloads if self.listed_downloads().is_empty() => Vec::new(),
+            Tab::Downloads => vec![enter, remove],
+            Tab::About => Vec::new(),
         }
     }
 

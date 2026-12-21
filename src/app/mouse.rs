@@ -6,7 +6,8 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::ListState;
 
-use super::{App, LISTS, PODCASTS, TRACKS, is_too_small};
+use super::tab::Tab;
+use super::{App, is_too_small};
 use crate::Action;
 
 /// The areas of the last drawn screen that react to clicks. An empty area reacts to none.
@@ -59,7 +60,8 @@ impl App {
 
     fn click(&mut self, position: Position) -> Vec<Action> {
         let hits = &self.hits;
-        if let Some(tab) = hits.tabs.iter().position(|tab| tab.contains(position)) {
+        let mut tabs = Tab::ALL.into_iter().zip(&hits.tabs);
+        if let Some((tab, _)) = tabs.find(|(_, area)| area.contains(position)) {
             self.tab = tab;
             return Vec::new();
         }
@@ -91,20 +93,21 @@ impl App {
     /// The selection of the list that the content panel shows.
     fn current_list(&mut self) -> &mut ListState {
         match self.tab {
-            PODCASTS => self.episodes.as_mut().unwrap_or(&mut self.podcasts),
-            LISTS => self.items.as_mut().unwrap_or(&mut self.lists),
-            TRACKS => &mut self.tracks,
-            _ => &mut self.downloads,
+            Tab::Podcasts => self.episodes.as_mut().unwrap_or(&mut self.podcasts),
+            Tab::Lists => self.items.as_mut().unwrap_or(&mut self.lists),
+            Tab::Tracks => &mut self.tracks,
+            // The About tab has no list, and nothing asks for one there.
+            Tab::Downloads | Tab::About => &mut self.downloads,
         }
     }
 
     /// The number of items of the list that the content panel shows.
     fn current_count(&self) -> usize {
         match self.tab {
-            PODCASTS => self.podcasts_count(),
-            LISTS => self.lists_count(),
-            TRACKS => self.library.tracks.len(),
-            _ => self.listed_downloads().len(),
+            Tab::Podcasts => self.podcasts_count(),
+            Tab::Lists => self.lists_count(),
+            Tab::Tracks => self.library.tracks.len(),
+            Tab::Downloads | Tab::About => self.listed_downloads().len(),
         }
     }
 
