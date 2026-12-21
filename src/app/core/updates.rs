@@ -4,8 +4,8 @@ use std::collections::VecDeque;
 use std::mem;
 use std::time::Duration;
 
-use super::App;
-use super::podcasts::reason;
+use super::Core;
+use crate::app::notice::load_reason;
 use crate::{Action, LoadError, Podcast, UpdateConfig};
 
 /// How many feeds a check loads at the same time.
@@ -91,7 +91,7 @@ impl Updates {
     }
 }
 
-impl App {
+impl Core {
     /// Handles that `time` has passed since the start of the program, and starts a check if one is
     /// due. One that comes due during a check starts after it.
     pub(super) fn tick(&mut self, time: Duration) -> Vec<Action> {
@@ -111,12 +111,12 @@ impl App {
     /// Starts a check of all feeds, unless one is running or there are no podcasts.
     ///
     /// `by_key` says whether the user asked for it, and wants to see that it runs.
-    pub(super) fn start_check(&mut self, by_key: bool) -> Vec<Action> {
+    pub(in crate::app) fn start_check(&mut self, by_key: bool) -> Vec<Action> {
         if self.updates.check.is_some() || self.library.podcasts.is_empty() {
             return Vec::new();
         }
         if by_key {
-            self.show(self.texts.checking_for_updates);
+            self.notify(|texts| texts.checking_for_updates.to_owned());
         }
         let podcasts = self.library.podcasts.iter();
         self.updates.last = self.updates.now;
@@ -167,17 +167,13 @@ impl App {
                 let podcast = self.library.podcasts.iter().find(|p| p.url == url);
                 let title = podcast.map_or(url, |podcast| &podcast.title).to_owned();
                 return self
-                    .show_error(|texts| (texts.cannot_update)(&title, &reason(texts, &error)));
+                    .fail(move |texts| (texts.cannot_update)(&title, &load_reason(texts, &error)));
             }
         };
-        let selected = self.selected_episode();
         let Some(added) = self.library.merge_feed(feed) else {
             return Vec::new();
         };
         check.found += added;
-        if let Some(item) = selected {
-            self.reselect_episode(&item);
-        }
         self.request_save();
         Vec::new()
     }
@@ -185,7 +181,8 @@ impl App {
     /// Shows how many new episodes the finished `check` has found, if the user wants to know.
     fn show_result(&mut self, check: &Check) {
         if !check.failed && (check.by_key || check.found > 0) {
-            self.show(&(self.texts.new_episodes)(check.found));
+            let found = check.found;
+            self.notify(move |texts| (texts.new_episodes)(found));
         }
     }
 }
