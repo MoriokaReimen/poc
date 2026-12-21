@@ -2,15 +2,10 @@
 
 mod common;
 
-use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::process::{Command, ExitStatus};
-
 use chrono::{DateTime, Utc};
 use common::{
-    ENTER, HELP, MAIN, SHIFT_TAB, TempDir, Tui, assert_dialog, cells, columns, episode, fixture,
-    key, list_row, mouse, panel_row, panel_top, podcast, press, wheel_down, wheel_up,
+    ENTER, End, HELP, MAIN, SHIFT_TAB, Tui, assert_dialog, cells, columns, episode, fixture, key,
+    list_row, mouse, panel_row, panel_top, podcast, press, run_in_pty, wheel_down, wheel_up,
 };
 use poc::{
     Action, Config, DownloadedFile, Event, ItemKey, ItemState, Library, List, PlaybackCommand,
@@ -18,10 +13,7 @@ use poc::{
 };
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 use ratatui::style::Modifier;
-use rustix::fs::OFlags;
-use rustix::process::{Pid, Signal, kill_process};
-use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-use rustix::termios::{Winsize, tcsetwinsize};
+use rustix::process::Signal;
 
 const ALPHA: &str = "https://a.example/feed";
 const BETA: &str = "https://b.example/feed";
@@ -1057,83 +1049,6 @@ fn fr_11_click_works_after_a_resize() {
 
 const MOUSE_ON: [&str; 2] = ["\x1b[?1000h", "\x1b[?1006h"];
 const MOUSE_OFF: [&str; 2] = ["\x1b[?1000l", "\x1b[?1006l"];
-
-/// How the test ends the program once its first screen is drawn.
-enum End {
-    Key(u8),
-    Signal(Signal),
-}
-
-/// Runs the built program in a new session on an 80x24 pseudo-terminal, ends it with `end` once
-/// the status line of its first screen is drawn, and returns all that it wrote and its status.
-fn run_in_pty(name: &str, end: End) -> (String, ExitStatus) {
-    let dir = TempDir::new(name);
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
-    let size = Winsize {
-        ws_row: 24,
-        ws_col: 80,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    tcsetwinsize(&master, size).unwrap();
-    let path = ptsname(&master, Vec::new()).unwrap();
-    let slave = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(OFlags::NOCTTY.bits() as i32)
-        .open(path.to_str().unwrap())
-        .unwrap();
-
-    let mut child = {
-        let template = dir.poc();
-        // A session of its own, so that the terminal of the test run is not the program's.
-        let mut command = Command::new("setsid");
-        command.arg(template.get_program());
-        for (variable, value) in template.get_envs() {
-            match value {
-                Some(value) => command.env(variable, value),
-                None => command.env_remove(variable),
-            };
-        }
-        command
-            .stdin(slave.try_clone().unwrap())
-            .stdout(slave.try_clone().unwrap())
-            .stderr(slave);
-        // The command keeps its copies of the terminal until it is dropped here.
-        command.spawn().unwrap()
-    };
-
-    let mut master = File::from(master);
-    let mut output = Vec::new();
-    read_until(&mut master, &mut output, Some(b"Quit"));
-    match end {
-        // Fails when the program has already ended, which the checks then show.
-        End::Key(key) => drop(master.write_all(&[key])),
-        End::Signal(signal) => kill_process(Pid::from_child(&child), signal).unwrap(),
-    }
-    read_until(&mut master, &mut output, None);
-    let status = child.wait().unwrap();
-    (String::from_utf8_lossy(&output).into_owned(), status)
-}
-
-/// Reads from `master` into `output` until `output` holds `text`, or up to the end without one.
-fn read_until(master: &mut File, output: &mut Vec<u8>, text: Option<&[u8]>) {
-    let mut buffer = [0; 4096];
-    loop {
-        if text.is_some_and(|text| output.windows(text.len()).any(|w| w == text)) {
-            return;
-        }
-        match master.read(&mut buffer) {
-            Ok(0) => return,
-            Ok(count) => output.extend_from_slice(&buffer[..count]),
-            Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            // Linux reports the end of the other side as EIO.
-            Err(_) => return,
-        }
-    }
-}
 
 /// Checks that each mouse mode was turned on and, after the last time, turned off again.
 #[track_caller]

@@ -87,6 +87,13 @@ pub enum Action {
     },
     /// Give this command to the audio player. Commands are done in the order of the calls.
     Playback(PlaybackCommand),
+    /// Read the text of the system clipboard, and answer with [`Event::ClipboardRead`]
+    /// (url-paste FR-4, FR-5).
+    ReadClipboard {
+        /// Read the primary selection (the text last selected with the mouse, on X11, and on
+        /// Wayland through XWayland) in place of the clipboard, as a middle click does.
+        primary: bool,
+    },
 }
 
 /// Does the actions of the app, so tests can pass in a fake.
@@ -122,6 +129,8 @@ pub struct BackgroundWorker {
     save_error: Option<String>,
     log: Sender<String>,
     player: Sender<PlaybackCommand>,
+    /// Asks the clipboard thread for a read; `true` reads the primary selection.
+    clipboard: Sender<bool>,
     events: Sender<io::Result<Event>>,
 }
 
@@ -172,6 +181,9 @@ impl BackgroundWorker {
         let output = Box::new(DeviceOutput::default());
         let audio = AudioPlayer::new(data_dir.join(MEDIA), output, events.clone());
         thread::spawn(move || play(audio, &commands));
+        let (clipboard, reads) = channel();
+        let clipboard_events = events.clone();
+        thread::spawn(move || read_clipboard(&reads, &clipboard_events));
         Self {
             data_dir,
             name_prefix: Utc::now().timestamp_micros(),
@@ -183,6 +195,7 @@ impl BackgroundWorker {
             save_error: None,
             log,
             player,
+            clipboard,
             events,
         }
     }
@@ -394,6 +407,44 @@ fn cancel(running: Running) {
     let _ = fs::remove_file(&running.file);
 }
 
+/// Answers each read of `reads` with [`Event::ClipboardRead`] (url-paste FR-5). The clipboard is
+/// opened at the first read and kept, because on Linux it must live long.
+fn read_clipboard(reads: &Receiver<bool>, events: &Sender<io::Result<Event>>) {
+    let mut clipboard = None;
+    for primary in reads {
+        // A failed open, such as without a display, is tried again at the next read.
+        let result = match clipboard.take().map_or_else(arboard::Clipboard::new, Ok) {
+            Ok(mut opened) => {
+                let text = clipboard_text(&mut opened, primary);
+                clipboard = Some(opened);
+                text
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        let _ = events.send(Ok(Event::ClipboardRead(result)));
+    }
+}
+
+/// Reads the text of `clipboard`, or of the primary selection when `primary` is set and the
+/// platform has one. No text in it is an empty text (FR-6).
+fn clipboard_text(clipboard: &mut arboard::Clipboard, primary: bool) -> Result<String, String> {
+    let get = clipboard.get();
+    #[cfg(target_os = "linux")]
+    let get = if primary {
+        use arboard::GetExtLinux;
+        get.clipboard(arboard::LinuxClipboardKind::Primary)
+    } else {
+        get
+    };
+    #[cfg(not(target_os = "linux"))]
+    let _ = primary;
+    match get.text() {
+        Ok(text) => Ok(text),
+        Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 impl Worker for BackgroundWorker {
     fn start(&mut self, action: Action) {
         // Sending fails only when the receiving thread has ended, and then nobody needs the result.
@@ -421,6 +472,9 @@ impl Worker for BackgroundWorker {
             }
             Action::Playback(command) => {
                 let _ = self.player.send(command);
+            }
+            Action::ReadClipboard { primary } => {
+                let _ = self.clipboard.send(primary);
             }
         }
     }

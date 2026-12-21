@@ -39,6 +39,11 @@ impl App {
     ///
     /// A click is reported as a press and a release; only the press acts, so it acts once.
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent) -> Vec<Action> {
+        // Anywhere on the screen, as terminals paste the selection (url-paste FR-4).
+        let middle = mouse.kind == MouseEventKind::Down(MouseButton::Middle);
+        if middle && self.is_input_open() && !is_too_small(self.size) {
+            return vec![Action::ReadClipboard { primary: true }];
+        }
         if self.dialog.is_some() || is_too_small(self.size) {
             return Vec::new();
         }

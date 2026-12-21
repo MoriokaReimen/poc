@@ -1,10 +1,12 @@
 //! Helpers that the integration tests share.
 #![allow(dead_code, reason = "each test file uses only some of the helpers")]
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
 use std::ops::ControlFlow;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 use poc::{Action, App, Config, Episode, Event, ItemState, Library, Podcast, Theme, Worker};
 use ratatui::Terminal;
@@ -17,6 +19,10 @@ use ratatui::crossterm::event::{
 use ratatui::layout::Size;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
+use rustix::fs::OFlags;
+use rustix::process::{Pid, Signal, kill_process};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{Winsize, tcsetwinsize};
 
 /// `specs/easy-controls/main-80x24.txt`, which replaces `specs/volume-control/main-80x24.txt`
 /// and with it `specs/app-shell/main-80x24.txt`.
@@ -487,4 +493,81 @@ pub fn assert_one_line(text: &str, start: &str) {
     assert!(text.starts_with(start), "{text:?}");
     assert!(text.ends_with('\n'), "{text:?}");
     assert_eq!(text.lines().count(), 1, "{text:?}");
+}
+
+/// How the test ends the program once its first screen is drawn.
+pub enum End {
+    Key(u8),
+    Signal(Signal),
+}
+
+/// Runs the built program in a new session on an 80x24 pseudo-terminal, ends it with `end` once
+/// the status line of its first screen is drawn, and returns all that it wrote and its status.
+pub fn run_in_pty(name: &str, end: End) -> (String, ExitStatus) {
+    let dir = TempDir::new(name);
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+    grantpt(&master).unwrap();
+    unlockpt(&master).unwrap();
+    let size = Winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    tcsetwinsize(&master, size).unwrap();
+    let path = ptsname(&master, Vec::new()).unwrap();
+    let slave = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(OFlags::NOCTTY.bits() as i32)
+        .open(path.to_str().unwrap())
+        .unwrap();
+
+    let mut child = {
+        let template = dir.poc();
+        // A session of its own, so that the terminal of the test run is not the program's.
+        let mut command = Command::new("setsid");
+        command.arg(template.get_program());
+        for (variable, value) in template.get_envs() {
+            match value {
+                Some(value) => command.env(variable, value),
+                None => command.env_remove(variable),
+            };
+        }
+        command
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave.try_clone().unwrap())
+            .stderr(slave);
+        // The command keeps its copies of the terminal until it is dropped here.
+        command.spawn().unwrap()
+    };
+
+    let mut master = File::from(master);
+    let mut output = Vec::new();
+    read_until(&mut master, &mut output, Some(b"Quit"));
+    match end {
+        // Fails when the program has already ended, which the checks then show.
+        End::Key(key) => drop(master.write_all(&[key])),
+        End::Signal(signal) => kill_process(Pid::from_child(&child), signal).unwrap(),
+    }
+    read_until(&mut master, &mut output, None);
+    let status = child.wait().unwrap();
+    (String::from_utf8_lossy(&output).into_owned(), status)
+}
+
+/// Reads from `master` into `output` until `output` holds `text`, or up to the end without one.
+fn read_until(master: &mut File, output: &mut Vec<u8>, text: Option<&[u8]>) {
+    let mut buffer = [0; 4096];
+    loop {
+        if text.is_some_and(|text| output.windows(text.len()).any(|w| w == text)) {
+            return;
+        }
+        match master.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(count) => output.extend_from_slice(&buffer[..count]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            // Linux reports the end of the other side as EIO.
+            Err(_) => return,
+        }
+    }
 }

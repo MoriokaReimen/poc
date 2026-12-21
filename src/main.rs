@@ -29,10 +29,11 @@ use signal_hook::iterator::Signals;
 
 /// How long an error waits for the signal that may explain it.
 const SIGNAL_WAIT: Duration = Duration::from_millis(100);
-/// Turns on mouse reporting: presses and releases (no moves), in the SGR format (easy-controls FR-9).
-const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h";
-/// Turns mouse reporting off again.
-const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1000l";
+/// Turns on mouse reporting: presses and releases (no moves), in the SGR format (easy-controls FR-9),
+/// and bracketed paste (url-paste FR-1).
+const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h\x1b[?2004h";
+/// Turns bracketed paste and mouse reporting off again.
+const MOUSE_OFF: &[u8] = b"\x1b[?2004l\x1b[?1006l\x1b[?1000l";
 /// The time between two [`Event::Tick`]s.
 const TICK_INTERVAL: Duration = Duration::from_millis(250);
 
