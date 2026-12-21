@@ -113,9 +113,8 @@ impl App {
         if !loaded.paused {
             return vec![Action::Playback(PlaybackCommand::Resume)];
         }
-        let mut actions = vec![Action::Playback(PlaybackCommand::Pause)];
-        actions.extend(self.save_position());
-        actions
+        self.save_position();
+        vec![Action::Playback(PlaybackCommand::Pause)]
     }
 
     /// Goes to the position that `target` makes of the current one, both in seconds.
@@ -149,11 +148,10 @@ impl App {
     }
 
     /// Sends `command` if an item is loaded, and saves the changed player settings (FR-5).
-    fn change_loaded(&self, command: PlaybackCommand) -> Vec<Action> {
+    fn change_loaded(&mut self, command: PlaybackCommand) -> Vec<Action> {
+        self.request_save();
         let loaded = self.player.loaded.iter();
-        let mut actions: Vec<Action> = loaded.map(|_| Action::Playback(command.clone())).collect();
-        actions.push(Action::SaveLibrary(self.library.clone()));
-        actions
+        loaded.map(|_| Action::Playback(command.clone())).collect()
     }
 
     /// Plays `item`, after its download if it is not downloaded. The loaded item just goes on.
@@ -216,9 +214,10 @@ impl App {
         if let Some(state) = self.library.state_mut(&item) {
             state.new = false;
         }
-        let save = self.save_position();
-        let save = save.or_else(|| state.new.then(|| Action::SaveLibrary(self.library.clone())));
-        let mut actions: Vec<Action> = save.into_iter().collect();
+        self.save_position();
+        if state.new {
+            self.request_save();
+        }
         let (speed, volume) = (self.library.player.speed, self.sound_volume());
         let player = &mut self.player;
         let id = player.next_id;
@@ -233,14 +232,13 @@ impl App {
             levels: None,
             wave: Vec::new(),
         });
-        actions.push(Action::Playback(PlaybackCommand::Play {
+        vec![Action::Playback(PlaybackCommand::Play {
             id,
             file,
             position: state.position,
             speed,
             volume,
-        }));
-        actions
+        })]
     }
 
     /// Plays `item`, whose download has just finished, if that was the last request to play.
@@ -265,22 +263,21 @@ impl App {
         if !self.is_loaded(item) {
             return Vec::new();
         }
-        let save = self.save_position();
+        self.save_position();
         self.player.loaded = None;
-        let stop = Action::Playback(PlaybackCommand::Stop);
-        [stop].into_iter().chain(save).collect()
+        vec![Action::Playback(PlaybackCommand::Stop)]
     }
 
-    /// Writes the position of the loaded item to the library, and returns the action that saves it
-    /// unless it is already saved.
-    pub(super) fn save_position(&mut self) -> Option<Action> {
-        let loaded = self.player.loaded.as_ref()?;
-        let state = self.library.state_mut(&loaded.item)?;
-        if state.position == loaded.position {
-            return None;
+    /// Writes the position of the loaded item to the library, and asks to save it if it is new.
+    pub(super) fn save_position(&mut self) {
+        let Some(loaded) = &self.player.loaded else {
+            return;
+        };
+        let state = self.library.state_mut(&loaded.item);
+        if let Some(state) = state.filter(|state| state.position != loaded.position) {
+            state.position = loaded.position;
+            self.request_save();
         }
-        state.position = loaded.position;
-        Some(Action::SaveLibrary(self.library.clone()))
     }
 
     /// Handles what the audio player reports. Other events do nothing.
@@ -291,7 +288,10 @@ impl App {
                 seeks,
                 position,
                 length,
-            } => self.playback_progress(id, seeks, position, length),
+            } => {
+                self.playback_progress(id, seeks, position, length);
+                Vec::new()
+            }
             Event::PlaybackEnded { id, time } => self.playback_ended(id, time),
             Event::PlaybackFailed { id, error } => self.playback_failed(id, &error),
             Event::SoundLevels { id, levels, wave } => {
@@ -307,27 +307,20 @@ impl App {
     }
 
     /// Handles the news that the playback `id` has reached `position` after `seeks` seeks.
-    fn playback_progress(
-        &mut self,
-        id: u64,
-        seeks: u64,
-        position: u64,
-        length: Option<u64>,
-    ) -> Vec<Action> {
+    fn playback_progress(&mut self, id: u64, seeks: u64, position: u64, length: Option<u64>) {
         // In 10 seconds, the position moves by the speed in tenths.
         let interval = u64::from(self.library.player.speed);
         let loaded = self.player.loaded_as(id);
         let Some(loaded) = loaded.filter(|loaded| loaded.seeks == seeks) else {
-            return Vec::new();
+            return;
         };
         loaded.position = position;
         loaded.length = length;
         let saved = self.library.item(&loaded.item);
         let saved = saved.map_or(0, |item| item.state.position);
-        if saved.abs_diff(position) < interval {
-            return Vec::new();
+        if saved.abs_diff(position) >= interval {
+            self.save_position();
         }
-        self.save_position().into_iter().collect()
     }
 
     /// Handles the end of the file of the playback `id` at `time`.
@@ -343,9 +336,8 @@ impl App {
         };
         state.position = 0;
         state.played_at = Some(time);
-        let mut actions = vec![Action::SaveLibrary(self.library.clone())];
-        actions.extend(self.play_next(&item));
-        actions
+        self.request_save();
+        self.play_next(&item)
     }
 
     /// Handles the failure of the playback `id`.
@@ -354,12 +346,11 @@ impl App {
             return Vec::new();
         };
         let item = loaded.item.clone();
-        let save = self.save_position();
+        self.save_position();
         self.player.loaded = None;
         let title = self.title(&item);
         let mut actions =
             self.show_error(|texts| (texts.cannot_play)(&title, &reason(texts, error)));
-        actions.extend(save);
         if matches!(error, PlayError::NoDevice | PlayError::DeviceStopped) {
             // Every other item would fail too.
             self.player.playing_list = None;

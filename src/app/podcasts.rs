@@ -45,7 +45,7 @@ impl App {
         match (&mut self.episodes, code) {
             (_, KeyCode::Esc) => {
                 self.episodes = None;
-                return self.remove_marks();
+                self.remove_marks();
             }
             (_, KeyCode::Enter | KeyCode::Char('d' | 'p')) => {
                 let item = self.selected_episode();
@@ -59,15 +59,14 @@ impl App {
 
     /// Removes the marks of the new episodes of the selected podcast, and saves the library if there
     /// were any.
-    fn remove_marks(&mut self) -> Vec<Action> {
+    fn remove_marks(&mut self) {
         let index = self.podcasts.selected().unwrap_or(0);
         let podcast = self.library.podcasts.get_mut(index);
         let episodes = podcast.into_iter().flat_map(|p| &mut p.episodes);
         let marks = episodes.filter_map(|e| mem::take(&mut e.state.new).then_some(()));
-        if marks.count() == 0 {
-            return Vec::new();
+        if marks.count() > 0 {
+            self.request_save();
         }
-        vec![Action::SaveLibrary(self.library.clone())]
     }
 
     /// Selects `item` again after a check for updates may have moved its row.
@@ -134,7 +133,8 @@ impl App {
         }
         self.show(&(self.texts.subscribed)(&podcast.title));
         self.library.add_podcast(podcast);
-        vec![Action::SaveLibrary(self.library.clone())]
+        self.request_save();
+        Vec::new()
     }
 
     /// Removes the selected podcast with its downloads and files, except those that are in a list.

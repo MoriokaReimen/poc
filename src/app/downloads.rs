@@ -112,7 +112,7 @@ impl App {
             .flat_map(|podcast| podcast.episodes.iter().map(|e| podcast.item(e)));
         let items = episodes.chain(tracks.iter().map(Track::item));
         let mut actions: Vec<Action> = items.flat_map(|item| self.discard(&item)).collect();
-        actions.push(Action::SaveLibrary(self.library.clone()));
+        self.request_save();
         actions.extend(self.start_downloads());
         actions
     }
@@ -223,8 +223,8 @@ impl App {
         }
         let title = self.title(&item);
         self.show(&(self.texts.download_finished)(&title));
-        let mut actions = vec![Action::SaveLibrary(self.library.clone())];
-        actions.extend(self.play_if_wanted(item));
+        self.request_save();
+        let mut actions = self.play_if_wanted(item);
         // Last, because it keeps the file that is loaded now.
         actions.extend(self.auto_delete(time));
         actions

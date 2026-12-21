@@ -178,7 +178,8 @@ impl App {
         if let Some(item) = selected {
             self.reselect_episode(&item);
         }
-        vec![Action::SaveLibrary(self.library.clone())]
+        self.request_save();
+        Vec::new()
     }
 
     /// Shows how many new episodes the finished `check` has found, if the user wants to know.
