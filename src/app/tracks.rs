@@ -76,11 +76,11 @@ impl App {
         if added.is_empty() {
             return Vec::new();
         }
-        let mut actions = vec![Action::SaveLibrary(self.library.clone())];
-        for item in added {
-            actions.extend(self.request_download(item));
-        }
-        actions
+        self.request_save();
+        let downloads = added.into_iter();
+        downloads
+            .flat_map(|item| self.request_download(item))
+            .collect()
     }
 
     /// Removes the selected track with its download and file, unless it is in a list.

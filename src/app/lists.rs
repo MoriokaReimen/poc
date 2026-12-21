@@ -76,8 +76,8 @@ impl App {
                 return self.handle_item_key(code, item, name);
             }
             KeyCode::Char('x') => self.dialog = Some(Dialog::RemoveItem),
-            KeyCode::Char('J') => return self.move_item(1),
-            KeyCode::Char('K') => return self.move_item(-1),
+            KeyCode::Char('J') => self.move_item(1),
+            KeyCode::Char('K') => self.move_item(-1),
             _ => {
                 let count = self.selected_list().map_or(0, |list| list.items.len());
                 let page = self.page();
@@ -90,19 +90,19 @@ impl App {
     }
 
     /// Moves the selected item by `offset` places, unless that is outside the list.
-    fn move_item(&mut self, offset: isize) -> Vec<Action> {
+    fn move_item(&mut self, offset: isize) {
         let selected = self.items.as_ref().and_then(ListState::selected);
         let target = selected.and_then(|index| index.checked_add_signed(offset));
         let (Some(index), Some(target), Some(list)) = (selected, target, self.selected_list_mut())
         else {
-            return Vec::new();
+            return;
         };
         if target >= list.items.len() {
-            return Vec::new();
+            return;
         }
         list.items.swap(index, target);
         self.items = self.items.map(|items| items.with_selected(Some(target)));
-        vec![Action::SaveLibrary(self.library.clone())]
+        self.request_save();
     }
 
     /// Creates an empty list with this name and selects it, unless the name is empty or taken.
@@ -119,7 +119,8 @@ impl App {
             name: name.to_owned(),
             items: Vec::new(),
         });
-        vec![Action::SaveLibrary(self.library.clone())]
+        self.request_save();
+        Vec::new()
     }
 
     /// Gives the selected list this name, unless it is empty or another list has it.
@@ -137,7 +138,8 @@ impl App {
         };
         let old = std::mem::replace(&mut list.name, name.to_owned());
         self.player.list_renamed(&old, Some(name));
-        vec![Action::SaveLibrary(self.library.clone())]
+        self.request_save();
+        Vec::new()
     }
 
     /// Removes the selected list, and the files that only it kept.
@@ -197,7 +199,7 @@ impl App {
             KeyCode::Enter => {
                 let (item, index) = (item.clone(), selection.selected().unwrap_or(0));
                 self.dialog = None;
-                return self.add_to_list(item, index);
+                self.add_to_list(item, index);
             }
             _ => move_selection(selection, self.library.lists.len(), CHOICE_ROWS, code),
         }
@@ -205,19 +207,19 @@ impl App {
     }
 
     /// Adds `item` at the end of the list at `index`, unless the list holds it.
-    fn add_to_list(&mut self, item: ItemKey, index: usize) -> Vec<Action> {
+    fn add_to_list(&mut self, item: ItemKey, index: usize) {
         let Some(list) = self.library.lists.get_mut(index) else {
-            return Vec::new();
+            return;
         };
         if list.items.contains(&item) {
             let message = (self.texts.already_in)(&list.name);
             self.show(&message);
-            return Vec::new();
+            return;
         }
         list.items.push(item);
         let message = (self.texts.added_to)(&list.name);
         self.show(&message);
-        vec![Action::SaveLibrary(self.library.clone())]
+        self.request_save();
     }
 
     /// Draws the overview or the open list. There must be a list.

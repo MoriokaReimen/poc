@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 
 use super::App;
 use crate::auto_delete::{choose, excess};
-use crate::{Action, AutoDeleteConfig, ItemKey, ItemState};
+use crate::{Action, AutoDeleteConfig, ItemKey, ItemState, Library};
 
 /// The deletions that have no result yet, and what the running auto-delete has done.
 pub(super) struct Deletions {
@@ -51,6 +51,25 @@ impl Deletions {
     fn files(&self) -> Vec<String> {
         let running = self.running.iter();
         running.map(|deletion| deletion.file.clone()).collect()
+    }
+
+    /// Gives every item in `library` whose file is being deleted its file back.
+    pub(super) fn undo_all(&self, library: &mut Library) {
+        for deletion in &self.running {
+            deletion.undo(library);
+        }
+    }
+}
+
+impl Deletion {
+    /// Gives the item in `library` its file back, unless it has a new one.
+    fn undo(&self, library: &mut Library) {
+        let state = library.state_mut(&self.item);
+        if let Some(state) = state.filter(|state| state.file.is_none()) {
+            state.file = Some(self.file.clone());
+            state.size = self.size;
+            state.downloaded_at = self.downloaded_at;
+        }
     }
 }
 
@@ -115,59 +134,47 @@ impl App {
         // There is none when the item was removed together with its file.
         let deletion = index.map(|index| self.deletions.running.remove(index));
         match result {
-            Ok(()) => self.deletion_succeeded(title, file, deletion),
+            Ok(()) => {
+                self.deletion_succeeded(title, file, deletion);
+                Vec::new()
+            }
             Err(reason) => {
                 let mut actions = self.show_error(|texts| (texts.cannot_delete)(title, &reason));
                 if let Some(deletion) = deletion {
-                    actions.extend(self.deletion_failed(deletion));
+                    actions.extend(self.deletion_failed(&deletion));
                 }
                 actions
             }
         }
     }
 
-    fn deletion_succeeded(
-        &mut self,
-        title: &str,
-        file: &str,
-        deletion: Option<Deletion>,
-    ) -> Vec<Action> {
+    fn deletion_succeeded(&mut self, title: &str, file: &str, deletion: Option<Deletion>) {
         // Only an edited `library.json` has more items with this file.
         let states = self.library.states_mut();
         let others = states.filter(|state| state.file.as_deref() == Some(file));
         let others = others.map(ItemState::forget_file).count();
         match deletion {
-            None if others == 0 => return Vec::new(),
+            None if others == 0 => return,
             Some(deletion) if deletion.run.is_some() => {
                 self.deletions.deleted += 1;
                 self.show_auto_deleted();
             }
             _ => self.show(&(self.texts.deleted)(title)),
         }
-        vec![Action::SaveLibrary(self.library.clone())]
+        self.request_save();
     }
 
     /// Gives the item its file back, unless it has a new one.
     ///
-    /// Returns the actions that save it and go on with the run of auto-delete. The size rule may
-    /// need another file now.
-    fn deletion_failed(&mut self, deletion: Deletion) -> Vec<Action> {
-        let state = self.library.state_mut(&deletion.item);
-        if let Some(state) = state.filter(|state| state.file.is_none()) {
-            state.file = Some(deletion.file.clone());
-            state.size = deletion.size;
-            state.downloaded_at = deletion.downloaded_at;
-        }
+    /// Returns the actions that go on with the run of auto-delete. The size rule may need another
+    /// file now. Nothing is saved, because the saved library never lost the file.
+    fn deletion_failed(&mut self, deletion: &Deletion) -> Vec<Action> {
+        deletion.undo(&mut self.library);
         let Some(now) = deletion.run else {
-            // shortcut: a library that was saved during this deletion lacks the file until the next
-            // save. An automatic deletion has the same gap if POC ends before its failure is handled.
-            // Save here too if deletions ever take long.
             return Vec::new();
         };
-        self.deletions.failed.push(deletion.file);
-        let mut actions = vec![Action::SaveLibrary(self.library.clone())];
-        actions.extend(self.auto_delete(now));
-        actions
+        self.deletions.failed.push(deletion.file.clone());
+        self.auto_delete(now)
     }
 
     /// Shows what auto-delete has done once all its deletions have ended. An error message stays.

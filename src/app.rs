@@ -73,6 +73,8 @@ pub struct App {
     theme: Theme,
     texts: &'static Texts,
     library: Library,
+    /// Whether the event that is being handled has asked to save the library.
+    save_requested: bool,
 }
 
 enum Dialog {
@@ -141,6 +143,7 @@ impl App {
             theme: config.theme,
             texts: config.language.texts(),
             library,
+            save_requested: false,
         }
     }
 
@@ -155,13 +158,36 @@ impl App {
     /// Applies `event`, such as a key press or the result of background work, to the state.
     ///
     /// Returns [`ControlFlow::Break`] when the user quits or a signal arrives, and otherwise
-    /// [`ControlFlow::Continue`]. Both hold the actions to start, in this order.
+    /// [`ControlFlow::Continue`]. Both hold the actions to start, in this order. At most one of them
+    /// saves the library, and it is the last one: a file that no item needs any more is deleted
+    /// before the library forgets it, so that none is left when the program is killed in between.
     pub fn handle_event(&mut self, event: Event) -> ControlFlow<Vec<Action>, Vec<Action>> {
-        match event {
+        let mut flow = match event {
             Event::Terminal(event) => self.handle_terminal_event(&event),
             Event::Signal(_) => self.quit(),
             event => ControlFlow::Continue(self.handle_result(event)),
+        };
+        let (ControlFlow::Break(actions) | ControlFlow::Continue(actions)) = &mut flow;
+        actions.extend(self.take_save());
+        flow
+    }
+
+    /// Asks to save the library after the current event. Every change that must be kept calls it;
+    /// the listening time does not, because it is only saved along with other changes (about-tab
+    /// FR-11).
+    fn request_save(&mut self) {
+        self.save_requested = true;
+    }
+
+    /// Returns the action that saves the library if the current event has asked for it.
+    fn take_save(&mut self) -> Option<Action> {
+        if !std::mem::take(&mut self.save_requested) {
+            return None;
         }
+        let mut library = self.library.clone();
+        // Until its deletion has succeeded, a file may stay, and then the library must know it.
+        self.deletions.undo_all(&mut library);
+        Some(Action::SaveLibrary(library))
     }
 
     fn handle_terminal_event(
@@ -195,7 +221,8 @@ impl App {
 
     /// Ends the app, with the last actions.
     fn quit(&mut self) -> ControlFlow<Vec<Action>, Vec<Action>> {
-        ControlFlow::Break(self.save_position().into_iter().collect())
+        self.save_position();
+        ControlFlow::Break(Vec::new())
     }
 
     /// Handles the result of background work, and keeps the selected item of the Downloads tab.
@@ -638,6 +665,7 @@ mod tests {
     use ratatui::crossterm::event::KeyEventKind;
 
     use super::*;
+    use crate::{Episode, ItemState, Podcast};
 
     /// The rows of the screen that `app` draws, without spaces at the end.
     fn rows(app: &mut App, width: u16, height: u16) -> Vec<String> {
@@ -776,6 +804,103 @@ mod tests {
             rows(&mut tall, 79, 60)[0],
             "Terminal too small: 79x60 (need 80x24)"
         );
+    }
+
+    /// The app with the episodes `E1` and `E2`, both downloaded, new and played on 2026-12-01.
+    fn with_episodes() -> App {
+        let time = "2026-12-01T10:00:00Z".parse().ok();
+        let episode = |id: &str| Episode {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            published: None,
+            audio_url: String::new(),
+            state: ItemState {
+                file: Some(format!("{id}.mp3")),
+                size: Some(1),
+                downloaded_at: time,
+                played_at: time,
+                new: true,
+                ..ItemState::default()
+            },
+        };
+        let podcast = Podcast {
+            url: "a".to_owned(),
+            title: "A".to_owned(),
+            episodes: ["E1", "E2"].map(episode).into(),
+        };
+        let library = Library {
+            podcasts: vec![podcast],
+            ..Library::default()
+        };
+        App::new(Size::new(80, 24), dark(), library)
+    }
+
+    fn actions(app: &mut App, event: Event) -> Vec<Action> {
+        let (ControlFlow::Break(actions) | ControlFlow::Continue(actions)) =
+            app.handle_event(event);
+        actions
+    }
+
+    fn key(code: KeyCode) -> Event {
+        Event::Terminal(TerminalEvent::Key(code.into()))
+    }
+
+    /// The files of the episodes in the library that `actions` save.
+    fn saved_files(actions: &[Action]) -> Vec<Option<&str>> {
+        let Some(Action::SaveLibrary(library)) = actions.last() else {
+            panic!("{actions:?}");
+        };
+        let episodes = library.podcasts[0].episodes.iter();
+        episodes.map(|e| e.state.file.as_deref()).collect()
+    }
+
+    #[test]
+    fn an_event_with_several_changes_saves_once_and_last() {
+        let mut app = with_episodes();
+        actions(&mut app, key(KeyCode::Enter));
+        actions(&mut app, key(KeyCode::Enter));
+        let progress = Event::PlaybackProgress {
+            id: 0,
+            seeks: 0,
+            position: 5,
+            length: None,
+        };
+        assert_eq!(actions(&mut app, progress), []);
+        actions(&mut app, key(KeyCode::Down));
+
+        // Saves the position of `E1` and removes the mark of `E2`.
+        let actions = actions(&mut app, key(KeyCode::Enter));
+
+        let [Action::Playback(_), Action::SaveLibrary(library)] = &actions[..] else {
+            panic!("{actions:?}");
+        };
+        let episodes = &library.podcasts[0].episodes;
+        assert_eq!(episodes[0].state.position, 5);
+        assert!(!episodes[1].state.new);
+    }
+
+    /// Otherwise the file would stay without an item if the deletion fails and the program ends.
+    #[test]
+    fn a_saved_library_has_a_file_until_its_deletion_succeeds() {
+        let mut app = with_episodes();
+        let started = Event::Started("2026-12-20T10:00:00Z".parse().unwrap());
+        assert_eq!(actions(&mut app, started).len(), 2);
+        let both = [Some("E1.mp3"), Some("E2.mp3")];
+        assert_eq!(
+            saved_files(&actions(&mut app, key(KeyCode::Char('-')))),
+            both
+        );
+
+        let ended = |file: &str, result| Event::FileDeleted {
+            title: String::new(),
+            file: file.to_owned(),
+            result,
+        };
+        let deleted = actions(&mut app, ended("E1.mp3", Ok(())));
+        assert_eq!(saved_files(&deleted), [None, both[1]]);
+        actions(&mut app, ended("E2.mp3", Err("denied".to_owned())));
+        let changed = actions(&mut app, key(KeyCode::Char('-')));
+        assert_eq!(saved_files(&changed), [None, both[1]]);
     }
 
     /// The app with the `Add podcast` input open, holding `input`.
