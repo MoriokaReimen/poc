@@ -37,6 +37,8 @@ struct Loaded {
     position: u64,
     /// In seconds. It is unknown until the file is open, and for some files also after that.
     length: Option<u64>,
+    /// The last band levels of the sound meter, from the first of them on (charts FR-1).
+    levels: Option<[f32; 16]>,
 }
 
 impl Player {
@@ -222,6 +224,7 @@ impl App {
             seeks: 0,
             position: state.position,
             length: None,
+            levels: None,
         });
         actions.push(Action::Playback(PlaybackCommand::Play {
             id,
@@ -284,6 +287,13 @@ impl App {
             } => self.playback_progress(id, seeks, position, length),
             Event::PlaybackEnded { id, time } => self.playback_ended(id, time),
             Event::PlaybackFailed { id, error } => self.playback_failed(id, &error),
+            Event::SoundLevels { id, levels } => {
+                // Levels that were on their way when the user paused are not shown.
+                if let Some(loaded) = self.player.loaded_as(id).filter(|l| !l.paused) {
+                    loaded.levels = Some(levels);
+                }
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -381,6 +391,21 @@ impl App {
         }
     }
 
+    /// The sound meter while an item plays and has levels, with a space before and after it, in
+    /// the color of the theme (charts FR-1, FR-4).
+    pub(super) fn meter_line(&self) -> Option<Line<'static>> {
+        let loaded = self
+            .player
+            .loaded
+            .as_ref()
+            .filter(|loaded| !loaded.paused)?;
+        let meter = Span::styled(
+            meter(loaded.levels.as_ref()?),
+            self.theme.style(Part::Meter),
+        );
+        Some(Line::from(vec![" ".into(), meter, " ".into()]))
+    }
+
     /// The volume bar in the bottom border of the player panel, with a space before and after it
     /// (FR-4). The full cells have the color of the played part of the progress bar.
     pub(super) fn volume_line(&self) -> Line<'static> {
@@ -470,9 +495,54 @@ fn volume_bar(volume: u8, muted: bool) -> String {
     "▮".repeat(full) + &"▯".repeat(10 - full)
 }
 
+/// Returns the 16 cells of the sound meter for the band `levels` in dB (charts FR-3): a space below
+/// -60 dB, then `▁ ▂ ▃ ▄ ▅ ▆ ▇ █`, one step for each 7.5 dB, with `█` from -7.5 dB on, also
+/// above 0 dB.
+fn meter(levels: &[f32; 16]) -> String {
+    const CELLS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let cell = |level: &f32| {
+        // Saturates: -inf and levels below -67.5 dB give a negative step.
+        let step = ((level + 67.5) / 7.5).floor() as i32;
+        CELLS[usize::try_from(step.clamp(0, 8)).unwrap_or(0)]
+    };
+    levels.iter().map(cell).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AC-1: the levels and the cells of the acceptance criterion.
+    #[test]
+    fn charts_ac_1_levels_have_steps_of_7_5_db() {
+        let levels = [
+            -70.0, -60.0, -52.5, -45.0, -37.5, -30.0, -22.5, -15.0, -7.5, 0.0, -61.0, -59.0, -8.0,
+            -7.0, -3.0, -100.0,
+        ];
+        assert_eq!(meter(&levels), " ▁▂▃▄▅▆▇██ ▁▇██ ");
+    }
+
+    #[test]
+    fn charts_fr_3_steps_change_exactly_at_their_limits() {
+        for (level, cell) in [
+            (f32::NEG_INFINITY, ' '),
+            (-60.001, ' '),
+            (-60.0, '▁'),
+            (-52.501, '▁'),
+            (-45.001, '▂'),
+            (-37.501, '▃'),
+            (-30.001, '▄'),
+            (-22.501, '▅'),
+            (-15.001, '▆'),
+            (-7.501, '▇'),
+            (-7.5, '█'),
+            (6.0, '█'),
+            (f32::INFINITY, '█'),
+        ] {
+            let expected = cell.to_string().repeat(16);
+            assert_eq!(meter(&[level; 16]), expected, "{level}");
+        }
+    }
 
     #[test]
     fn easy_controls_fr_13_click_seeks_to_the_share_of_its_cell() {

@@ -85,11 +85,19 @@ impl Queue {
             .collect()
     }
 
-    /// Updates the progress of the running download `id`. Any other ID is ignored.
-    pub(crate) fn progress(&mut self, id: u64, received: u64, total: Option<u64>) {
-        if let Some(index) = self.running(id) {
-            self.downloads[index].state = DownloadState::Running { received, total };
-        }
+    /// Updates the progress of the running download `id`, and returns the bytes that it has
+    /// received since its last progress. Any other ID is ignored and gives 0.
+    pub(crate) fn progress(&mut self, id: u64, received: u64, total: Option<u64>) -> u64 {
+        let Some(index) = self.running(id) else {
+            return 0;
+        };
+        let state = &mut self.downloads[index].state;
+        let before = match *state {
+            DownloadState::Running { received, .. } => received,
+            _ => 0,
+        };
+        *state = DownloadState::Running { received, total };
+        received.saturating_sub(before)
     }
 
     /// Removes the running download `id`, because it has finished, and returns its item.
@@ -150,12 +158,28 @@ impl Queue {
 pub(crate) fn progress_text(received: u64, total: Option<u64>) -> String {
     match total {
         None => format!("{} MB", received / MEGABYTE),
-        Some(total) => {
-            let percent = u128::from(received) * 100 / u128::from(total.max(1));
-            let percent = if total == 0 { 100 } else { percent.min(100) };
-            format!("{percent}%")
-        }
+        Some(total) => format!("{}%", percent(received, total)),
     }
+}
+
+/// The share of `total` that `received` is, in percent from 0 to 100, rounded down. A `total` of 0
+/// gives 100.
+fn percent(received: u64, total: u64) -> u128 {
+    let percent = u128::from(received) * 100 / u128::from(total.max(1));
+    if total == 0 { 100 } else { percent.min(100) }
+}
+
+/// Returns the progress of a running download as the Downloads tab shows it after `↓ ` (charts
+/// FR-10): a gauge of 10 cells, `▰` for every full 10 % and `▱` for the rest, a space and the
+/// percentage of [`progress_text`]. When `total` is unknown, it is [`progress_text`] alone.
+pub(crate) fn progress_gauge(received: u64, total: Option<u64>) -> String {
+    let Some(total) = total else {
+        return progress_text(received, None);
+    };
+    let percent = percent(received, total);
+    // At most 10, because `percent` is at most 100.
+    let full = (percent / 10) as usize;
+    format!("{}{} {percent}%", "▰".repeat(full), "▱".repeat(10 - full))
 }
 
 /// Returns the size of a file as `<n> MB`, rounded up. 1 MB is 1,000,000 bytes.
@@ -363,6 +387,33 @@ mod tests {
         ] {
             let text = progress_text(received, total);
             assert_eq!(text, expected, "{received} of {total:?}");
+        }
+    }
+
+    #[test]
+    fn charts_fr_10_gauge_has_a_full_cell_per_full_10_percent() {
+        for (received, total, full, percent) in [
+            (450, 1000, 4, "45%"),
+            (0, 1000, 0, "0%"),
+            (99, 1000, 0, "9%"),
+            (100, 1000, 1, "10%"),
+            (999, 1000, 9, "99%"),
+            (1000, 1000, 10, "100%"),
+            (2000, 1000, 10, "100%"),
+            (0, 0, 10, "100%"),
+            (u64::MAX, u64::MAX, 10, "100%"),
+            (5_000_000_000, 10_000_000_000, 5, "50%"),
+        ] {
+            let expected = format!("{}{} {percent}", "▰".repeat(full), "▱".repeat(10 - full));
+            let text = progress_gauge(received, Some(total));
+            assert_eq!(text, expected, "{received} of {total}");
+        }
+    }
+
+    #[test]
+    fn charts_fr_10_unknown_size_keeps_the_megabytes() {
+        for (received, expected) in [(0, "0 MB"), (999_999, "0 MB"), (3_000_000, "3 MB")] {
+            assert_eq!(progress_gauge(received, None), expected, "{received}");
         }
     }
 

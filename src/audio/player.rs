@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 
+use super::meter::Meter;
 use super::{AudioOutput, AudioSource, Frame, PlayError, PlaybackCommand, SAMPLE_RATE, lock};
 use crate::Event;
 
@@ -119,6 +120,7 @@ impl AudioPlayer {
             reported: None,
             unreported_frames: 0,
             ended: false,
+            meter: Meter::new(),
             events: self.events.clone(),
         }));
         self.playback = Some(playback.clone());
@@ -161,6 +163,8 @@ struct Playback {
     unreported_frames: u32,
     /// Whether the end or a failure was reported.
     ended: bool,
+    /// Analyzes the sound after the speed change and before the volume (charts FR-2).
+    meter: Meter,
     events: Sender<io::Result<Event>>,
 }
 
@@ -202,7 +206,12 @@ impl Playback {
             self.report_end();
         }
         self.unreported_frames += 1;
-        frame.map(|(left, right)| [left * self.gain, right * self.gain])
+        let (left, right) = frame?;
+        if let Some(levels) = self.meter.push((left + right) / 2.0) {
+            let id = self.id;
+            let _ = self.events.send(Ok(Event::SoundLevels { id, levels }));
+        }
+        Some([left * self.gain, right * self.gain])
     }
 
     /// Reports each new second of the file, and at 0.5x also the same one again.

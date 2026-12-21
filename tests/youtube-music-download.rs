@@ -386,7 +386,11 @@ fn ac_6_tracks_wait_in_the_queue_of_the_episodes() {
     assert_eq!(tui.send(progress(t1, 500, 1000)), []);
     assert_rows(&tui, &[("T1", "↓ 50%")]);
     tui.send(key('4'));
-    assert_marked_rows(&tui, &[('♪', "T1", "↓ 50%"), (' ', "E1", "✓ 1 MB")]);
+    // charts FR-10: the Downloads tab shows a gauge before the percentage.
+    assert_marked_rows(
+        &tui,
+        &[('♪', "T1", "↓ ▰▰▰▰▰▱▱▱▱▱ 50%"), (' ', "E1", "✓ 1 MB")],
+    );
     tui.send(key('3'));
 
     let actions = tui.send(finished(t1, "t1.m4a"));

@@ -34,7 +34,7 @@ const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h";
 /// Turns mouse reporting off again.
 const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1000l";
 /// The time between two [`Event::Tick`]s.
-const TICK_INTERVAL: Duration = Duration::from_secs(5);
+const TICK_INTERVAL: Duration = Duration::from_millis(250);
 
 struct RealScreen {
     terminal: DefaultTerminal,
@@ -298,6 +298,13 @@ fn fail_on(stderr: &mut impl Write, message: impl Display, code: u8) -> ExitCode
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// charts FR-7: the speed chart has one value per second, so a second never passes without
+    /// a tick.
+    #[test]
+    fn charts_fr_7_ticks_come_at_least_once_per_second() {
+        assert!(TICK_INTERVAL <= Duration::from_secs(1), "{TICK_INTERVAL:?}");
+    }
 
     #[test]
     fn signal_shortly_after_an_error_replaces_it() {

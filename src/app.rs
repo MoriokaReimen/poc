@@ -1,5 +1,6 @@
 //! State, key handling and drawing of the app.
 
+mod charts;
 mod deletions;
 mod downloads;
 mod help;
@@ -12,6 +13,7 @@ mod tracks;
 mod updates;
 
 use std::ops::ControlFlow;
+use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
@@ -20,6 +22,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListState, Paragraph, Tabs};
 
+use self::charts::SpeedHistory;
 use self::deletions::Deletions;
 use self::mouse::Hits;
 use self::player::Player;
@@ -67,6 +70,8 @@ pub struct App {
     player: Player,
     updates: Updates,
     deletions: Deletions,
+    /// The bytes that the downloads received in the last seconds.
+    speeds: SpeedHistory,
     /// The size that was last drawn or reported by a resize.
     size: Size,
     /// Where the mouse hits what, as it was last drawn.
@@ -135,6 +140,7 @@ impl App {
             player: Player::new(),
             updates: Updates::new(config.update),
             deletions: Deletions::new(config.auto_delete),
+            speeds: SpeedHistory::new(),
             size,
             hits: Hits::default(),
             theme: config.theme,
@@ -199,7 +205,10 @@ impl App {
         match event {
             Event::FeedLoaded { url, result } => self.feed_loaded(&url, result),
             Event::TracksLoaded { url, result } => self.tracks_loaded(&url, result),
-            Event::Tick(time) => self.tick(time),
+            Event::Tick(time) => {
+                self.speeds.tick(time);
+                self.tick(time)
+            }
             Event::FeedChecked { id, result } => self.feed_checked(id, result),
             Event::SaveFailed(reason) => self.save_failed(&reason),
             Event::Started(_)
@@ -208,6 +217,12 @@ impl App {
             | Event::FileDeleted { .. } => self.handle_file_event(event),
             event => self.handle_playback_event(event),
         }
+    }
+
+    /// Whether a tick at `time`, the time since the start of the program, would change the screen:
+    /// only a tick in a new second does, because it moves the speed chart on (charts FR-7).
+    pub fn is_new_second(&self, time: Duration) -> bool {
+        self.speeds.ends_second(time)
     }
 
     fn save_failed(&mut self, reason: &str) -> Vec<Action> {
@@ -367,6 +382,11 @@ impl App {
         let (text, bar) = self.player_line(usize::from(inside.width));
         self.hits.bar = bar.map_or_else(Rect::default, |x| player::bar_area(inside, x));
         frame.render_widget(Paragraph::new(text).block(panel), player);
+        if let Some(meter) = self.meter_line() {
+            // Columns `W`-19 to `W`-2 of the top border (charts FR-1).
+            let x = player.right().saturating_sub(20);
+            frame.render_widget(meter, Rect::new(x, player.y, 18, 1).intersection(player));
+        }
         self.draw_status(frame, status);
         self.draw_open_dialog(frame);
     }
@@ -430,7 +450,7 @@ impl App {
             self.draw_tracks(frame, area);
             return;
         }
-        if self.tab == DOWNLOADS && !self.listed_downloads().is_empty() {
+        if self.tab == DOWNLOADS {
             self.draw_downloads(frame, area);
             return;
         }
@@ -512,8 +532,10 @@ fn guided(text: &str, guide: &str) -> String {
 impl App {
     /// The number of list rows that the content panel shows, which a page key moves by.
     fn page(&self) -> usize {
-        // The tab bar, the player panel, the status line and the borders of the content panel.
-        usize::from(self.size.height.saturating_sub(7))
+        // The tab bar, the player panel, the status line and the borders of the content panel,
+        // and in the Downloads tab the empty row and the two charts below the list (charts FR-5).
+        let charts = if self.tab == DOWNLOADS { 3 } else { 0 };
+        usize::from(self.size.height.saturating_sub(7 + charts))
     }
 }
 

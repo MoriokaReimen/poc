@@ -515,7 +515,8 @@ fn with_every_state() -> (Tui, u64) {
 fn ac_6_downloads_tab_lists_every_state() {
     let (mut tui, _) = with_every_state();
     assert_eq!(tui.send(key('4')), []);
-    assert_eq!(tui.row(3), list_row("E3", "↓ 10%"));
+    // charts FR-10: the Downloads tab shows a gauge before the percentage.
+    assert_eq!(tui.row(3), list_row("E3", "↓ ▰▱▱▱▱▱▱▱▱▱ 10%"));
     assert_eq!(tui.row(4), list_row("E4", "○ queued"));
     assert_eq!(tui.row(5), list_row("E2", "✗ failed"));
     assert_eq!(tui.row(6), list_row("E1", "✓ 2 MB"));
@@ -606,7 +607,8 @@ fn fr_11_queued_and_failed_downloads_are_forgotten() {
         assert_eq!(tui.send(key('x')), []);
         assert_eq!(tui.row(24), format!(" Cancelled: {title}"));
     }
-    assert_eq!(tui.row(3), list_row("E3", "↓ 10%"));
+    // charts FR-10: the Downloads tab shows a gauge before the percentage.
+    assert_eq!(tui.row(3), list_row("E3", "↓ ▰▱▱▱▱▱▱▱▱▱ 10%"));
     assert_eq!(tui.row(4), list_row("E1", "✓ 2 MB"));
     tui.send(key('1'));
     assert_eq!(tui.row(4), list_row("E2", "2026-12-04"));

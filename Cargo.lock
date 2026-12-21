@@ -1702,6 +1702,7 @@ dependencies = [
  "feed-rs",
  "quick-xml",
  "ratatui",
+ "realfft",
  "rodio",
  "rubato",
  "rustix",

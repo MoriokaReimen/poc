@@ -1402,8 +1402,11 @@ impl Rig {
         heard
     }
 
+    /// The events since the last call, without the sound levels of charts FR-4.
     fn events(&self) -> Vec<Event> {
-        self.events.try_iter().map(Result::unwrap).collect()
+        let events = self.events.try_iter().map(Result::unwrap);
+        let events = events.filter(|event| !matches!(event, Event::SoundLevels { .. }));
+        events.collect()
     }
 
     /// Checks the last reported position of `long.wav`, and that nothing else happened.
