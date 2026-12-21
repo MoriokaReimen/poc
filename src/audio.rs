@@ -15,8 +15,7 @@ mod stretcher;
 use std::error::Error;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-#[cfg(doc)]
-use crate::Event;
+use chrono::{DateTime, Utc};
 
 pub(crate) use device::DeviceOutput;
 pub use player::AudioPlayer;
@@ -50,8 +49,8 @@ pub enum PlayError {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaybackCommand {
     /// Play a file, instead of the one that is loaded. Answered with any number of
-    /// [`Event::PlaybackProgress`], and at the end with one [`Event::PlaybackEnded`] or
-    /// [`Event::PlaybackFailed`], unless another `Play` or [`PlaybackCommand::Stop`] comes first.
+    /// [`PlaybackEvent::Progress`], and at the end with one [`PlaybackEvent::Ended`] or
+    /// [`PlaybackEvent::Failed`], unless another `Play` or [`PlaybackCommand::Stop`] comes first.
     Play {
         /// Names this playback in the events. It is never used again, also not for the same file.
         id: u64,
@@ -77,6 +76,51 @@ pub enum PlaybackCommand {
     SetVolume(u8),
     /// Unload the file. No event of this playback follows.
     Stop,
+}
+
+/// What the player reports about a [`PlaybackCommand::Play`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlaybackEvent {
+    /// The file of a [`PlaybackCommand::Play`] is loaded, and playing has reached this position.
+    Progress {
+        /// The ID of the command.
+        id: u64,
+        /// How many [`PlaybackCommand::Seek`]s of this playback were done before. With fewer than
+        /// the app has asked for, the position is out of date.
+        seeks: u64,
+        /// The position in the file in seconds, rounded down.
+        position: u64,
+        /// The length of the file in seconds, rounded down, or `None` when it is unknown.
+        length: Option<u64>,
+    },
+    /// A playback has reached the end of its file.
+    Ended {
+        /// The ID of the command.
+        id: u64,
+        /// When it ended.
+        time: DateTime<Utc>,
+    },
+    /// How loud each frequency band of the sound of a [`PlaybackCommand::Play`] is right now, after
+    /// the speed change and before the volume (charts FR-2). Sent at least 10 times per second of
+    /// played sound.
+    SoundLevels {
+        /// The ID of the command.
+        id: u64,
+        /// The level of each of the 16 bands in dB, the lowest band first. The bands are spaced
+        /// evenly on a logarithmic scale from 60 Hz to 16,000 Hz; 0 dB is the loudest possible
+        /// sample, and a band without sound is below -60 dB.
+        levels: [f32; 16],
+        /// The last 1024 samples of the sound, the mean of both channels, the newest last, from
+        /// -1.0 to 1.0 (player-wave FR-6).
+        wave: Vec<f32>,
+    },
+    /// A file cannot be played, or not any further.
+    Failed {
+        /// The ID of the command.
+        id: u64,
+        /// The reason.
+        error: PlayError,
+    },
 }
 
 /// Samples to play, with [`SAMPLE_RATE`] and [`CHANNELS`].

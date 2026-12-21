@@ -14,7 +14,7 @@ use common::{
 };
 use poc::{
     Action, AudioOutput, AudioPlayer, Config, Event, ItemState, Library, PlayError,
-    PlaybackCommand, PlayerSettings, Samples,
+    PlaybackCommand, PlaybackEvent, PlayerSettings, Samples,
 };
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Color;
@@ -101,7 +101,7 @@ fn playing() -> (Tui, u64) {
 }
 
 fn sound(id: u64, levels: [f32; 16], wave: Vec<f32>) -> Event {
-    Event::SoundLevels { id, levels, wave }
+    Event::Playback(PlaybackEvent::SoundLevels { id, levels, wave })
 }
 
 /// A sound report of `id` with a quiet meter and the 1024 samples of `wave`.
@@ -214,7 +214,7 @@ fn ac_4_player_panel_shrinks_when_playback_ends() {
     let (mut tui, id) = playing();
     tui.send(samples(id, same(0.0)));
     let time = "2026-12-20T10:00:00Z".parse().unwrap();
-    tui.send(Event::PlaybackEnded { id, time });
+    tui.send(Event::Playback(PlaybackEvent::Ended { id, time }));
     assert_eq!(tui.row(21), panel_top("Player", 80));
     assert_eq!(tui.row(20), bottom_border());
     for row in 16..=19 {
@@ -492,12 +492,12 @@ fn ac_14_selected_item_stays_visible_and_page_keys_follow_the_list() {
 #[test]
 fn ac_15_click_on_the_progress_bar_seeks_on_row_22() {
     let (mut tui, id) = playing();
-    tui.send(Event::PlaybackProgress {
+    tui.send(Event::Playback(PlaybackEvent::Progress {
         id,
         seeks: 0,
         position: 0,
         length: Some(2700),
-    });
+    }));
     let column = tui.find(22, &format!("{}  0:00 / 45:00", "─".repeat(20)));
     let actions = tui.click(column + 5, 22);
     assert_eq!(actions, [Action::Playback(PlaybackCommand::Seek(675))]);
@@ -525,7 +525,9 @@ fn play_for(media: &Path, command: PlaybackCommand, seconds: f64) -> Vec<Event> 
     let samples = Arc::new(Mutex::new(None));
     let (sender, events): (_, Receiver<io::Result<Event>>) = channel();
     let output = Box::new(FakeOutput(samples.clone()));
-    let mut player = AudioPlayer::new(media.to_owned(), output, sender);
+    let mut player = AudioPlayer::new(media.to_owned(), output, move |event| {
+        let _ = sender.send(Ok(Event::Playback(event)));
+    });
     player.handle(command);
     let taken = samples.lock().unwrap().take();
     let count = (seconds * 48_000.0) as usize * 2;
@@ -539,7 +541,7 @@ fn play_for(media: &Path, command: PlaybackCommand, seconds: f64) -> Vec<Event> 
 /// The samples of each sound report among `events`.
 fn waves(events: &[Event]) -> Vec<Vec<f32>> {
     let waves = events.iter().filter_map(|event| match event {
-        Event::SoundLevels { wave, .. } => Some(wave.clone()),
+        Event::Playback(PlaybackEvent::SoundLevels { wave, .. }) => Some(wave.clone()),
         _ => None,
     });
     waves.collect()
@@ -628,7 +630,7 @@ fn ac_10_samples_reach_the_app_10_times_per_second() {
     let count = events
         .iter()
         .filter(|event| {
-            matches!(event, Event::SoundLevels { id: of, wave, .. } if *of == id && wave.len() == 1024)
+            matches!(event, Event::Playback(PlaybackEvent::SoundLevels { id: of, wave, .. }) if *of == id && wave.len() == 1024)
         })
         .count();
     assert!(count >= 10, "{count} reports with 1024 samples");

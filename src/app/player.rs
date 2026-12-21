@@ -8,7 +8,7 @@ use ratatui::crossterm::event::KeyCode;
 use self::view::BAR_WIDTH;
 use super::App;
 use crate::text::Texts;
-use crate::{Action, Event, ItemKey, PlayError, PlaybackCommand, PlayerSettings};
+use crate::{Action, ItemKey, PlayError, PlaybackCommand, PlaybackEvent, PlayerSettings};
 
 pub(super) use self::view::{bar_area, panel_height};
 
@@ -280,10 +280,10 @@ impl App {
         }
     }
 
-    /// Handles what the audio player reports. Other events do nothing.
-    pub(super) fn handle_playback_event(&mut self, event: Event) -> Vec<Action> {
+    /// Handles what the audio player reports.
+    pub(super) fn handle_playback_event(&mut self, event: PlaybackEvent) -> Vec<Action> {
         match event {
-            Event::PlaybackProgress {
+            PlaybackEvent::Progress {
                 id,
                 seeks,
                 position,
@@ -292,9 +292,9 @@ impl App {
                 self.playback_progress(id, seeks, position, length);
                 Vec::new()
             }
-            Event::PlaybackEnded { id, time } => self.playback_ended(id, time),
-            Event::PlaybackFailed { id, error } => self.playback_failed(id, &error),
-            Event::SoundLevels { id, levels, wave } => {
+            PlaybackEvent::Ended { id, time } => self.playback_ended(id, time),
+            PlaybackEvent::Failed { id, error } => self.playback_failed(id, &error),
+            PlaybackEvent::SoundLevels { id, levels, wave } => {
                 // Levels that were on their way when the user paused are not shown.
                 if let Some(loaded) = self.player.loaded_as(id).filter(|l| !l.paused) {
                     loaded.levels = Some(levels);
@@ -302,7 +302,6 @@ impl App {
                 }
                 Vec::new()
             }
-            _ => Vec::new(),
         }
     }
 

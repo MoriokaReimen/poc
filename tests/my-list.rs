@@ -11,7 +11,8 @@ use common::{
 };
 use poc::{
     Action, BackgroundWorker, Config, DownloadError, DownloadedFile, Event, ItemKey, ItemState,
-    Library, List, PlayError, PlaybackCommand, Podcast, Worker, load_library, prepare_media,
+    Library, List, PlayError, PlaybackCommand, PlaybackEvent, Podcast, Worker, load_library,
+    prepare_media,
 };
 use ratatui::style::Modifier;
 
@@ -207,11 +208,11 @@ fn playing(library: Library, n: u8) -> (Poc, u64) {
 
 fn ended(id: u64) -> Event {
     let time = TIME.parse().unwrap();
-    Event::PlaybackEnded { id, time }
+    Event::Playback(PlaybackEvent::Ended { id, time })
 }
 
 fn play_failed(id: u64, error: PlayError) -> Event {
-    Event::PlaybackFailed { id, error }
+    Event::Playback(PlaybackEvent::Failed { id, error })
 }
 
 fn downloaded(id: u64, name: &str) -> Event {
@@ -232,12 +233,12 @@ fn download_failed(id: u64) -> Event {
 }
 
 fn position(id: u64, position: u64) -> Event {
-    Event::PlaybackProgress {
+    Event::Playback(PlaybackEvent::Progress {
         id,
         seeks: 0,
         position,
         length: Some(2700),
-    }
+    })
 }
 
 /// The names of the files that `actions` delete.

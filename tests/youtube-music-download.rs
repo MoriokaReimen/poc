@@ -16,8 +16,8 @@ use common::{
 };
 use poc::{
     Action, App, BackgroundWorker, Config, DownloadError, DownloadedFile, Event, ItemKey,
-    ItemState, Library, List, PlaybackCommand, Screen, Signal, Track, TrackSource, Worker, YtDlp,
-    YtDlpError, load_library, prepare_media, run,
+    ItemState, Library, List, PlaybackCommand, PlaybackEvent, Screen, Signal, Track, TrackSource,
+    Worker, YtDlp, YtDlpError, load_library, prepare_media, run,
 };
 use ratatui::layout::Size;
 
@@ -187,7 +187,7 @@ fn finished(id: u64, name: &str) -> Event {
 
 fn playback_ended(id: u64) -> Event {
     let time = TIME.parse().unwrap();
-    Event::PlaybackEnded { id, time }
+    Event::Playback(PlaybackEvent::Ended { id, time })
 }
 
 fn log(message: &str) -> Action {

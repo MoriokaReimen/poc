@@ -9,8 +9,6 @@ use std::time::Duration;
 use ureq::http::{Response, Uri};
 use ureq::{Agent, Body};
 
-use crate::YtDlpError;
-
 /// The endings of audio files that a file name may take over from a URL.
 const ENDINGS: [&str; 8] = ["mp3", "m4a", "mp4", "aac", "ogg", "flac", "wav", "opus"];
 
@@ -33,6 +31,20 @@ pub enum DownloadError {
     /// `yt-dlp` could not download the track.
     YtDlp(YtDlpError),
     /// The message of the HTTP library or the system. It may hold control characters.
+    Other(String),
+}
+
+/// Why `yt-dlp` has given no result, for a download or a load of titles.
+#[derive(Clone, Debug, PartialEq)]
+pub enum YtDlpError {
+    /// There is no such program.
+    NotInstalled,
+    /// It ended with this exit code and without a message. After a signal, it is 128 plus the
+    /// number of the signal.
+    Exited(i32),
+    /// It was stopped because it took longer than its time limit.
+    TimedOut,
+    /// The message of `yt-dlp` or of the system. It may hold control characters.
     Other(String),
 }
 

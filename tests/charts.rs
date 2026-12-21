@@ -16,7 +16,7 @@ use common::{
 };
 use poc::{
     Action, AudioOutput, AudioPlayer, Config, DownloadedFile, Event, ItemState, Library, PlayError,
-    PlaybackCommand, PlayerSettings, Samples,
+    PlaybackCommand, PlaybackEvent, PlayerSettings, Samples,
 };
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Color;
@@ -83,11 +83,11 @@ fn id_of(command: &PlaybackCommand) -> u64 {
 }
 
 fn levels(id: u64, levels: [f32; 16]) -> Event {
-    Event::SoundLevels {
+    Event::Playback(PlaybackEvent::SoundLevels {
         id,
         levels,
         wave: vec![0.0; 1024],
-    }
+    })
 }
 
 /// The top border of the player panel, 80 cells wide, with `meter` at columns 62 to 77.
@@ -202,7 +202,7 @@ fn fr_1_meter_goes_when_the_item_ends() {
     let id = id_of(&play_e1(&mut tui));
     tui.send(levels(id, LEVELS));
     let time = "2026-12-20T10:00:00Z".parse().unwrap();
-    tui.send(Event::PlaybackEnded { id, time });
+    tui.send(Event::Playback(PlaybackEvent::Ended { id, time }));
     assert_eq!(tui.row(21), panel_top("Player", 80));
     // Late levels of the ended playback.
     tui.send(levels(id, LEVELS));
@@ -278,7 +278,9 @@ fn play_for(media: &Path, command: PlaybackCommand, seconds: f64) -> Vec<Event> 
     let samples = Arc::new(Mutex::new(None));
     let (sender, events): (_, Receiver<io::Result<Event>>) = channel();
     let output = Box::new(FakeOutput(samples.clone()));
-    let mut player = AudioPlayer::new(media.to_owned(), output, sender);
+    let mut player = AudioPlayer::new(media.to_owned(), output, move |event| {
+        let _ = sender.send(Ok(Event::Playback(event)));
+    });
     player.handle(command);
     let taken = samples.lock().unwrap().take();
     let count = (seconds * 48_000.0) as usize * 2;
@@ -292,7 +294,7 @@ fn play_for(media: &Path, command: PlaybackCommand, seconds: f64) -> Vec<Event> 
 /// The level events among `events`.
 fn level_events(events: &[Event]) -> Vec<[f32; 16]> {
     let levels = events.iter().filter_map(|event| match event {
-        Event::SoundLevels { levels, .. } => Some(*levels),
+        Event::Playback(PlaybackEvent::SoundLevels { levels, .. }) => Some(*levels),
         _ => None,
     });
     levels.collect()
@@ -368,7 +370,7 @@ fn ac_4_levels_reach_the_app_10_times_per_second() {
 
     let count = events
         .iter()
-        .filter(|event| matches!(event, Event::SoundLevels { id: of, .. } if *of == id))
+        .filter(|event| matches!(event, Event::Playback(PlaybackEvent::SoundLevels { id: of, .. }) if *of == id))
         .count();
     assert!(count >= 10, "{count} level events: {events:?}");
     for event in events {

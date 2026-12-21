@@ -10,8 +10,8 @@ use common::{
     panel_row, podcast,
 };
 use poc::{
-    Action, Config, Event, ItemState, Library, PlaybackCommand, PlayerSettings, load_library,
-    save_library,
+    Action, Config, Event, ItemState, Library, PlaybackCommand, PlaybackEvent, PlayerSettings,
+    load_library, save_library,
 };
 use ratatui::style::Color;
 use serde_json::{Value, json};
@@ -118,12 +118,12 @@ impl Poc {
             volume,
         };
         assert_eq!(commands, [expected]);
-        self.send(Event::PlaybackProgress {
+        self.send(Event::Playback(PlaybackEvent::Progress {
             id,
             seeks: 0,
             position: 0,
             length: Some(2700),
-        });
+        }));
     }
 
     /// The player settings of the last save.
