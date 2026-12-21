@@ -691,10 +691,12 @@ fn fr_10_time_without_playing_does_not_count() {
     assert_eq!(saved.listening, BTreeMap::new());
 }
 
-/// FR-7: the listening time is on the screen of the About tab too.
+/// FR-7: the listening time is on the screen of the About tab too. 80x40, because while an item
+/// is loaded the player panel is a third of the screen high (`player-wave` FR-1).
 #[test]
 fn fr_7_listening_of_today_is_in_the_chart() {
     let mut tui = start("", playable(&[]));
+    tui.resize(80, 40);
     play_e1(&mut tui);
     run_clock(&mut tui, at(NOW), Duration::ZERO, Duration::from_secs(150));
     tui.send(key('5'));
@@ -872,4 +874,19 @@ fn screen_text_chinese_about_tab() {
     assert_eq!(tui.row(10), labeled("yt-dlp", "未找到"));
     tui.send(Event::YtDlpVersion(Err(YtDlpVersionError::Unknown)));
     assert_eq!(tui.row(10), labeled("yt-dlp", "未知"));
+}
+
+/// `player-wave` FR-1 overrides the rows: on 80x24 with a loaded item the content panel ends on
+/// row 15, so the About rows below row 14 are cut.
+#[test]
+fn player_wave_taller_player_cuts_the_about_tab() {
+    let mut tui = start("", playable(&[]));
+    play_e1(&mut tui);
+    tui.send(key('5'));
+    assert_eq!(
+        tui.row(14),
+        panel_row("Listening, last 14 days (max 0 min)", 80)
+    );
+    assert!(tui.row(15).starts_with('╰'), "{}", tui.row(15));
+    assert!(tui.row(16).starts_with("╭ Player "), "{}", tui.row(16));
 }
