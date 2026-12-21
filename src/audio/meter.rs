@@ -18,8 +18,10 @@ const HIGHEST: f32 = 16_000.0;
 const WINDOW: usize = 8192;
 /// The samples between two analyses in [`Meter`]: 12 per second.
 const HOP: usize = SAMPLE_RATE as usize / 12;
+/// The samples of [`Meter::wave`]; at most [`WINDOW`].
+const WAVE: usize = 1024;
 
-/// Analyzes the sound that plays, sample by sample, without allocating after its creation.
+/// Analyzes the sound that plays, sample by sample. Only [`Meter::wave`] allocates after its creation.
 pub(crate) struct Meter {
     /// The last samples, as a ring that starts at `next`.
     history: Vec<f32>,
@@ -77,6 +79,16 @@ impl Meter {
             *input = sample * w;
         }
         Some(self.levels(SAMPLE_RATE))
+    }
+
+    /// Returns the last 1024 samples that were pushed, the newest last, with silence (0.0) before
+    /// the first one (player-wave FR-6).
+    pub(crate) fn wave(&self) -> Vec<f32> {
+        let len = self.history.len();
+        let start = self.next + len - WAVE;
+        (start..start + WAVE)
+            .map(|i| self.history[i % len])
+            .collect()
     }
 
     /// The levels of the windowed samples in `input`.
@@ -271,6 +283,72 @@ mod tests {
             assert_no_nan(&levels);
             assert!(levels.iter().all(|&l| l <= 0.0), "{count}: {levels:?}");
         }
+    }
+
+    /// A meter after `count` pushes of 0.0, 1.0, 2.0 and so on.
+    fn pushed(count: usize) -> Meter {
+        let mut meter = Meter::new();
+        for i in 0..count {
+            meter.push(i as f32);
+        }
+        meter
+    }
+
+    fn numbers(range: std::ops::Range<usize>) -> Vec<f32> {
+        range.map(|i| i as f32).collect()
+    }
+
+    #[test]
+    fn player_wave_fr_6_new_meter_has_1024_samples_of_silence() {
+        assert_eq!(Meter::new().wave(), vec![0.0; 1024]);
+    }
+
+    #[test]
+    fn player_wave_fr_6_few_samples_come_last_after_silence() {
+        let wave = pushed(3).wave();
+        assert_eq!(wave.len(), 1024);
+        assert_eq!(wave[..1021], vec![0.0; 1021]);
+        assert_eq!(wave[1021..], [0.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn player_wave_fr_6_wave_is_the_last_1024_samples_newest_last() {
+        for count in [1024, 1025, 2000, 4000, 4001] {
+            assert_eq!(
+                pushed(count).wave(),
+                numbers(count - 1024..count),
+                "{count}"
+            );
+        }
+    }
+
+    /// The history is a ring of 8192 samples.
+    #[test]
+    fn player_wave_fr_6_wave_follows_the_ring_around() {
+        for count in [
+            8191,
+            8192,
+            8193,
+            8192 + 1023,
+            8192 + 1024,
+            10_000,
+            3 * 8192 + 5,
+        ] {
+            assert_eq!(
+                pushed(count).wave(),
+                numbers(count - 1024..count),
+                "{count}"
+            );
+        }
+    }
+
+    /// The wave does not change the levels or when they come.
+    #[test]
+    fn player_wave_fr_8_levels_come_as_before() {
+        let mut meter = Meter::new();
+        let reports = (0..HOP * 3).filter(|_| meter.push(0.0).is_some()).count();
+        assert_eq!(reports, 3);
+        assert_eq!(meter.wave(), vec![0.0; 1024]);
     }
 
     #[test]
