@@ -83,7 +83,11 @@ fn id_of(command: &PlaybackCommand) -> u64 {
 }
 
 fn levels(id: u64, levels: [f32; 16]) -> Event {
-    Event::SoundLevels { id, levels }
+    Event::SoundLevels {
+        id,
+        levels,
+        wave: vec![0.0; 1024],
+    }
 }
 
 /// The top border of the player panel, 80 cells wide, with `meter` at columns 62 to 77.
@@ -150,12 +154,12 @@ fn ac_1_meter_shows_the_band_levels_in_the_player_border() {
     let mut tui = start("", library());
     let id = id_of(&play_e1(&mut tui));
     assert_eq!(tui.send(levels(id, LEVELS)), []);
-    let row = tui.row(21);
+    let row = tui.row(16);
     assert_eq!(row, player_top(METER));
-    assert_eq!(columns(&tui, 21, 1, 9), "╭ Player ");
-    assert_eq!(columns(&tui, 21, 61, 61), " ");
-    assert_eq!(columns(&tui, 21, 62, 77), METER);
-    assert_eq!(columns(&tui, 21, 78, 80), " ─╮");
+    assert_eq!(columns(&tui, 16, 1, 9), "╭ Player ");
+    assert_eq!(columns(&tui, 16, 61, 61), " ");
+    assert_eq!(columns(&tui, 16, 62, 77), METER);
+    assert_eq!(columns(&tui, 16, 78, 80), " ─╮");
 }
 
 #[test]
@@ -164,9 +168,9 @@ fn ac_1_new_levels_replace_the_old_ones() {
     let id = id_of(&play_e1(&mut tui));
     tui.send(levels(id, LEVELS));
     tui.send(levels(id, [0.0; 16]));
-    assert_eq!(tui.row(21), player_top(&"█".repeat(16)));
+    assert_eq!(tui.row(16), player_top(&"█".repeat(16)));
     tui.send(levels(id, [-90.0; 16]));
-    assert_eq!(tui.row(21), player_top(&" ".repeat(16)));
+    assert_eq!(tui.row(16), player_top(&" ".repeat(16)));
 }
 
 #[test]
@@ -175,14 +179,14 @@ fn ac_2_paused_player_border_looks_as_before() {
     let id = id_of(&play_e1(&mut tui));
     tui.send(levels(id, LEVELS));
     tui.send(key(' '));
-    assert_eq!(tui.row(21), panel_top("Player", 80));
+    assert_eq!(tui.row(16), panel_top("Player", 80));
     // Levels that were already on their way.
     tui.send(levels(id, LEVELS));
-    assert_eq!(tui.row(21), panel_top("Player", 80));
+    assert_eq!(tui.row(16), panel_top("Player", 80));
 
     tui.send(key(' '));
     tui.send(levels(id, [0.0; 16]));
-    assert_eq!(tui.row(21), player_top(&"█".repeat(16)));
+    assert_eq!(tui.row(16), player_top(&"█".repeat(16)));
 }
 
 #[test]
@@ -205,23 +209,23 @@ fn fr_1_meter_goes_when_the_item_ends() {
     assert_eq!(tui.row(21), panel_top("Player", 80));
 }
 
-/// The meter is at columns `W`-18 to `W`-3 of row `H`-3.
+/// The meter is at columns `W`-18 to `W`-3 of row `H`-`P` (player-wave FR-2).
 #[test]
 fn fr_1_meter_follows_the_terminal_size() {
     let mut tui = Tui::new(100, 30, Config::default(), library());
     let id = id_of(&play_e1(&mut tui));
     tui.send(levels(id, LEVELS));
     let expected = format!("╭ Player {} {METER} ─╮", "─".repeat(71));
-    assert_eq!(tui.row(27), expected);
-    assert_eq!(columns(&tui, 27, 82, 97), METER);
+    assert_eq!(tui.row(20), expected);
+    assert_eq!(columns(&tui, 20, 82, 97), METER);
 }
 
-/// The cells of the meter in row 21 that are not spaces have `color`.
+/// The cells of the meter in row 16 that are not spaces have `color`.
 #[track_caller]
 fn assert_meter_color(tui: &Tui, color: Color) {
     let buffer = tui.buffer();
     for x in 61..77 {
-        let cell = &buffer[(x, 20)];
+        let cell = &buffer[(x, 15)];
         if cell.symbol() != " " {
             assert_eq!(cell.fg, color, "column {}", x + 1);
         }
@@ -237,7 +241,7 @@ fn fr_4_meter_has_the_accent_color_in_dark_and_light() {
         let mut tui = start_themed(config, library());
         let id = id_of(&play_e1(&mut tui));
         tui.send(levels(id, LEVELS));
-        assert_eq!(tui.row(21), player_top(METER), "{config}");
+        assert_eq!(tui.row(16), player_top(METER), "{config}");
         assert_meter_color(&tui, color);
     }
 }
@@ -248,7 +252,7 @@ fn fr_4_meter_is_magenta_in_scifi() {
     let id = id_of(&play_e1(&mut tui));
     tui.send(levels(id, LEVELS));
     let expected = format!("╔ Player {} {METER} ═╗", "═".repeat(51));
-    assert_eq!(tui.row(21), expected);
+    assert_eq!(tui.row(16), expected);
     assert_meter_color(&tui, MAGENTA);
 }
 
@@ -342,9 +346,9 @@ fn ac_3_sine_of_1000_hz_fills_only_its_band() {
     for event in events {
         tui.send(event);
     }
-    assert_eq!(columns(&tui, 21, 70, 70), "█", "{last:?}");
+    assert_eq!(columns(&tui, 16, 70, 70), "█", "{last:?}");
     for column in (62..=77).filter(|&column| column != 70) {
-        let cell = columns(&tui, 21, column, column);
+        let cell = columns(&tui, 16, column, column);
         assert!(
             [" ", "▁", "▂", "▃"].contains(&cell.as_str()),
             "{column}: {last:?}"
@@ -371,7 +375,7 @@ fn ac_4_levels_reach_the_app_10_times_per_second() {
         assert_eq!(tui.send(event), []);
     }
     // 440 Hz is in band 6 of 16 (343.8 Hz to 487.4 Hz), column 67.
-    assert_ne!(columns(&tui, 21, 67, 67), " ");
+    assert_ne!(columns(&tui, 16, 67, 67), " ");
 }
 
 /// AC-4 at another speed: the time is that of the sound that plays, not of the file.
@@ -414,7 +418,7 @@ fn fr_2_levels_do_not_depend_on_the_volume() {
         for event in events {
             tui.send(event);
         }
-        assert_ne!(columns(&tui, 21, 67, 67), " ", "{volume} {muted}");
+        assert_ne!(columns(&tui, 16, 67, 67), " ", "{volume} {muted}");
     }
 }
 

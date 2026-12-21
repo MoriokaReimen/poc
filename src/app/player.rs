@@ -4,8 +4,11 @@ use chrono::{DateTime, Utc};
 use ratatui::crossterm::event::KeyCode;
 
 use super::App;
+use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
+use ratatui::widgets::canvas::{self, Canvas};
 
 use crate::text::Texts;
 use crate::theme::Part;
@@ -39,6 +42,9 @@ struct Loaded {
     length: Option<u64>,
     /// The last band levels of the sound meter, from the first of them on (charts FR-1).
     levels: Option<[f32; 16]>,
+    /// The last samples of the waveform, empty before the first of them and while paused
+    /// (player-wave FR-9).
+    wave: Vec<f32>,
 }
 
 impl Player {
@@ -104,6 +110,7 @@ impl App {
             return Vec::new();
         };
         loaded.paused = !loaded.paused;
+        loaded.wave.clear();
         if !loaded.paused {
             return vec![Action::Playback(PlaybackCommand::Resume)];
         }
@@ -225,6 +232,7 @@ impl App {
             position: state.position,
             length: None,
             levels: None,
+            wave: Vec::new(),
         });
         actions.push(Action::Playback(PlaybackCommand::Play {
             id,
@@ -287,10 +295,11 @@ impl App {
             } => self.playback_progress(id, seeks, position, length),
             Event::PlaybackEnded { id, time } => self.playback_ended(id, time),
             Event::PlaybackFailed { id, error } => self.playback_failed(id, &error),
-            Event::SoundLevels { id, levels } => {
+            Event::SoundLevels { id, levels, wave } => {
                 // Levels that were on their way when the user paused are not shown.
                 if let Some(loaded) = self.player.loaded_as(id).filter(|l| !l.paused) {
                     loaded.levels = Some(levels);
+                    loaded.wave = wave;
                 }
                 Vec::new()
             }
@@ -406,6 +415,29 @@ impl App {
         Some(Line::from(vec![" ".into(), meter, " ".into()]))
     }
 
+    /// Draws the waveform of the playing item in `area` with braille dots, from -1.0 at the
+    /// bottom to 1.0 at the top, each two neighbouring samples joined by a line (player-wave
+    /// FR-7). Draws nothing while paused or before the first samples (FR-9).
+    pub(super) fn draw_wave(&self, frame: &mut Frame, area: Rect) {
+        let Some(loaded) = self.player.loaded.as_ref().filter(|l| l.wave.len() > 1) else {
+            return;
+        };
+        let color = self.theme.style(Part::Meter).fg.unwrap_or_default();
+        let wave = &loaded.wave;
+        let canvas = Canvas::default()
+            .marker(Marker::Braille)
+            .x_bounds([0.0, (wave.len() - 1) as f64])
+            .y_bounds([-1.0, 1.0])
+            .paint(|ctx| {
+                let y = |i: usize| f64::from(wave[i].clamp(-1.0, 1.0));
+                for i in 1..wave.len() {
+                    let (x1, x2) = ((i - 1) as f64, i as f64);
+                    ctx.draw(&canvas::Line::new(x1, y(i - 1), x2, y(i), color));
+                }
+            });
+        frame.render_widget(canvas, area);
+    }
+
     /// The volume bar in the bottom border of the player panel, with a space before and after it
     /// (FR-4). The full cells have the color of the played part of the progress bar.
     pub(super) fn volume_line(&self) -> Line<'static> {
@@ -475,7 +507,8 @@ fn bar(position: u64, length: Option<u64>) -> String {
 /// The area of the progress bar in the text area `inside` of the player panel, when it starts
 /// `offset` cells into it.
 pub(super) fn bar_area(inside: Rect, offset: u16) -> Rect {
-    let bar = Rect::new(inside.x.saturating_add(offset), inside.y, BAR_WIDTH, 1);
+    let y = inside.bottom().saturating_sub(1);
+    let bar = Rect::new(inside.x.saturating_add(offset), y, BAR_WIDTH, 1);
     bar.intersection(inside)
 }
 
@@ -493,6 +526,12 @@ fn bar_seek(cell: u64, length: Option<u64>) -> Option<u64> {
 fn volume_bar(volume: u8, muted: bool) -> String {
     let full = if muted { 0 } else { usize::from(volume / 10) };
     "▮".repeat(full) + &"▯".repeat(10 - full)
+}
+
+/// Returns the rows of the player panel on a screen `height` rows high (player-wave FR-1): a third
+/// of them, rounded down, while an item is `loaded`, and 3 otherwise.
+pub(super) fn panel_height(height: u16, loaded: bool) -> u16 {
+    if loaded { height / 3 } else { 3 }
 }
 
 /// Returns the 16 cells of the sound meter for the band `levels` in dB (charts FR-3): a space below
@@ -640,6 +679,20 @@ mod tests {
     fn fr_17_bar_is_empty_without_a_length() {
         for length in [None, Some(0)] {
             assert_eq!(bar(5, length), "─".repeat(20), "{length:?}");
+        }
+    }
+
+    #[test]
+    fn player_wave_fr_1_panel_is_a_third_of_the_screen_while_loaded() {
+        for (height, rows) in [(24, 8), (25, 8), (26, 8), (27, 9), (30, 10), (100, 33)] {
+            assert_eq!(panel_height(height, true), rows, "{height}");
+        }
+    }
+
+    #[test]
+    fn player_wave_fr_1_panel_has_3_rows_with_nothing_loaded() {
+        for height in [24, 30, 100, u16::MAX] {
+            assert_eq!(panel_height(height, false), 3, "{height}");
         }
     }
 }

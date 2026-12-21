@@ -148,6 +148,9 @@ pub enum Event {
         /// evenly on a logarithmic scale from 60 Hz to 16,000 Hz; 0 dB is the loudest possible
         /// sample, and a band without sound is below -60 dB.
         levels: [f32; 16],
+        /// The last 1024 samples of the sound, the mean of both channels, the newest last, from
+        /// -1.0 to 1.0 (player-wave FR-6).
+        wave: Vec<f32>,
     },
     /// A file cannot be played, or not any further.
     PlaybackFailed {
@@ -393,6 +396,7 @@ mod tests {
             Event::SoundLevels {
                 id: 0,
                 levels: [0.0; 16],
+                wave: vec![0.0; 1024],
             },
             Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
         ]

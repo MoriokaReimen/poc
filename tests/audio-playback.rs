@@ -232,7 +232,7 @@ fn ac_1_player_panel_shows_the_position() {
     let (poc, _) = playing(754);
     let right = "━━━━━───────────────  12:34 / 45:00  1.0x  Vol 100%";
     assert_eq!(poc.tui.row(22), player_row("▶ E1", right, 80));
-    assert_eq!(poc.tui.row(21), common::panel_top("Player", 80));
+    assert_eq!(poc.tui.row(16), common::panel_top("Player", 80));
 }
 
 #[test]
