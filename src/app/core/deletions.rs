@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 
-use super::App;
+use super::Core;
 use crate::auto_delete::{choose, excess};
 use crate::{Action, AutoDeleteConfig, ItemKey, ItemState, Library};
 
@@ -73,7 +73,7 @@ impl Deletion {
     }
 }
 
-impl App {
+impl Core {
     /// Deletes the files that the rules of auto-delete choose at the time `now`, also to go on with
     /// a run after a failure.
     pub(super) fn auto_delete(&mut self, now: DateTime<Utc>) -> Vec<Action> {
@@ -91,7 +91,7 @@ impl App {
 
     /// Stops playing `file` and deletes it, because the user has confirmed that. Does nothing when
     /// no item has it any more.
-    pub(super) fn delete_file(&mut self, file: &str) -> Vec<Action> {
+    pub(in crate::app) fn delete_file(&mut self, file: &str) -> Vec<Action> {
         let mut items = self.library.with_files();
         let item = items.find(|item| item.state.file.as_deref() == Some(file));
         let Some(item) = item.map(|item| item.key) else {
@@ -139,7 +139,8 @@ impl App {
                 Vec::new()
             }
             Err(reason) => {
-                let mut actions = self.show_error(|texts| (texts.cannot_delete)(title, &reason));
+                let title = title.to_owned();
+                let mut actions = self.fail(move |texts| (texts.cannot_delete)(&title, &reason));
                 if let Some(deletion) = deletion {
                     actions.extend(self.deletion_failed(&deletion));
                 }
@@ -159,7 +160,10 @@ impl App {
                 self.deletions.deleted += 1;
                 self.show_auto_deleted();
             }
-            _ => self.show(&(self.texts.deleted)(title)),
+            _ => {
+                let title = title.to_owned();
+                self.notify(move |texts| (texts.deleted)(&title));
+            }
         }
         self.request_save();
     }
@@ -187,10 +191,11 @@ impl App {
             return;
         }
         let config = &self.deletions.config;
+        let limit = config.max_total_mb;
         if let Some(total) = excess(&self.library, config, &self.deletions.files()) {
-            self.show(&(self.texts.downloads_use)(total, config.max_total_mb));
+            self.notify(move |texts| (texts.downloads_use)(total, limit));
         } else if deleted > 0 {
-            self.show(&(self.texts.deleted_played)(deleted));
+            self.notify(move |texts| (texts.deleted_played)(deleted));
         }
     }
 }

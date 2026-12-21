@@ -1,117 +1,40 @@
-//! State, key handling and drawing of the app.
+//! The app: `Core` is its logic, `Ui` its screen, and [`App`] connects them.
 
 mod about;
 mod charts;
-mod deletions;
+mod core;
 mod downloads;
 mod help;
 mod hints;
 mod lists;
 mod mouse;
+mod notice;
 mod player;
 mod podcasts;
 mod tab;
 mod tracks;
-mod updates;
+mod ui;
 
 use std::ops::ControlFlow;
 use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::{Constraint, Layout, Rect, Size};
-use ratatui::style::Style;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{ListState, Paragraph, Tabs};
+use ratatui::layout::Size;
 
-use self::about::About;
-use self::charts::SpeedHistory;
-use self::deletions::Deletions;
-use self::mouse::Hits;
-use self::player::Player;
+use self::core::Core;
+use self::notice::Notice;
 use self::tab::Tab;
-use self::updates::Updates;
-use crate::queue::Queue;
+use self::ui::{Dialog, Input, Ui, is_too_small};
 use crate::text::Texts;
-use crate::theme::{BANNER, Part};
-use crate::widgets::{
-    DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, fit_question, paint, panel,
-};
-use crate::{Action, Config, Event, ItemKey, Language, Library, Paths, Theme};
+use crate::{Action, Config, Event, ItemKey, Library, Paths};
 
-const MIN_SIZE: Size = Size::new(80, 24);
-
-/// The state of the app: the library, what is selected and open, and the terminal size.
+/// The app: its logic, its screen, and what the user does with them.
+///
+/// Only it sees both: it asks the screen what is selected, and changes the library with that.
 pub struct App {
-    tab: Tab,
-    dialog: Option<Dialog>,
-    /// The message in the status line, in the language of the screen, and whether it is an error.
-    message: Option<(String, bool)>,
-    /// The selection in the podcast list.
-    podcasts: ListState,
-    /// The selection in the episode list of the selected podcast, while that list is open.
-    episodes: Option<ListState>,
-    /// The selection in the overview of the lists.
-    lists: ListState,
-    /// The selection in the selected list, while it is open.
-    items: Option<ListState>,
-    /// The selection in the YouTube Music tab.
-    tracks: ListState,
-    /// The selection in the Downloads tab.
-    downloads: ListState,
-    queue: Queue,
-    player: Player,
-    updates: Updates,
-    deletions: Deletions,
-    /// The bytes that the downloads received in the last seconds.
-    speeds: SpeedHistory,
-    about: About,
-    /// The size that was last drawn or reported by a resize.
-    size: Size,
-    /// Where the mouse hits what, as it was last drawn.
-    hits: Hits,
-    theme: Theme,
-    texts: &'static Texts,
-    library: Library,
-    /// Whether the event that is being handled has asked to save the library.
-    save_requested: bool,
-}
-
-enum Dialog {
-    Help,
-    /// Asks for a text, and holds the input.
-    Input(Input, String),
-    /// Asks whether to remove the selected podcast.
-    RemovePodcast,
-    /// Asks whether to delete `file`, the one of the item with this title.
-    DeleteFile {
-        title: String,
-        file: String,
-    },
-    /// Asks whether to remove the selected list.
-    RemoveList,
-    /// Asks whether to remove the selected item from the open list.
-    RemoveItem,
-    /// Asks whether to remove the selected track.
-    RemoveTrack,
-    /// Asks to which list `item` is added.
-    ChooseList {
-        item: ItemKey,
-        selection: ListState,
-    },
-}
-
-/// What an input dialog asks for.
-#[derive(Clone, Copy)]
-enum Input {
-    /// The URL of a feed to add.
-    Podcast,
-    /// The name of a list to create.
-    NewList,
-    /// The new name of the selected list.
-    RenameList,
-    /// The URL of a track or playlist to add.
-    Track,
+    core: Core,
+    ui: Ui,
 }
 
 impl App {
@@ -122,28 +45,10 @@ impl App {
     /// `config` holds the settings of the user. [`Language::Auto`](crate::Language::Auto) gives
     /// English texts, so resolve the language first. `library` is what the last run saved.
     pub fn new(size: Size, config: Config, library: Library) -> Self {
+        let parallel = config.download.parallel;
         Self {
-            tab: Tab::Podcasts,
-            dialog: None,
-            message: None,
-            podcasts: ListState::default().with_selected(Some(0)),
-            episodes: None,
-            lists: ListState::default().with_selected(Some(0)),
-            items: None,
-            tracks: ListState::default().with_selected(Some(0)),
-            downloads: ListState::default().with_selected(Some(0)),
-            queue: Queue::new(config.download.parallel),
-            player: Player::new(),
-            updates: Updates::new(config.update),
-            deletions: Deletions::new(config.auto_delete),
-            speeds: SpeedHistory::new(),
-            about: About::default(),
-            size,
-            hits: Hits::default(),
-            theme: config.theme,
-            texts: config.language.texts(),
-            library,
-            save_requested: false,
+            core: Core::new(parallel, config.update, config.auto_delete, library),
+            ui: Ui::new(size, config.theme, config.language.texts()),
         }
     }
 
@@ -151,7 +56,7 @@ impl App {
     /// they are empty.
     #[must_use]
     pub fn with_paths(mut self, paths: Paths) -> Self {
-        self.about.paths = paths;
+        self.ui.about.paths = paths;
         self
     }
 
@@ -168,26 +73,11 @@ impl App {
             event => ControlFlow::Continue(self.handle_result(event)),
         };
         let (ControlFlow::Break(actions) | ControlFlow::Continue(actions)) = &mut flow;
-        actions.extend(self.take_save());
-        flow
-    }
-
-    /// Asks to save the library after the current event. Every change that must be kept calls it;
-    /// the listening time does not, because it is only saved along with other changes (about-tab
-    /// FR-11).
-    fn request_save(&mut self) {
-        self.save_requested = true;
-    }
-
-    /// Returns the action that saves the library if the current event has asked for it.
-    fn take_save(&mut self) -> Option<Action> {
-        if !std::mem::take(&mut self.save_requested) {
-            return None;
+        actions.extend(self.core.take_save());
+        if let Some(notice) = self.core.take_notice() {
+            self.ui.show(&notice);
         }
-        let mut library = self.library.clone();
-        // Until its deletion has succeeded, a file may stay, and then the library must know it.
-        self.deletions.undo_all(&mut library);
-        Some(Action::SaveLibrary(library))
+        flow
     }
 
     fn handle_terminal_event(
@@ -196,21 +86,21 @@ impl App {
     ) -> ControlFlow<Vec<Action>, Vec<Action>> {
         let actions = match *event {
             TerminalEvent::Resize(width, height) => {
-                self.size = Size::new(width, height);
+                self.ui.size = Size::new(width, height);
                 Vec::new()
             }
             TerminalEvent::Key(key) if key.is_press() => {
                 if self.is_quit(&key) {
                     return self.quit();
                 }
-                self.message = None;
+                self.ui.message = None;
                 self.handle_key(&key)
             }
             TerminalEvent::Mouse(mouse) => self.handle_mouse(mouse),
             TerminalEvent::Paste(ref text) => {
                 // C-8: the input is hidden on a small terminal, so it takes no text.
-                if !is_too_small(self.size) {
-                    self.paste(text);
+                if !is_too_small(self.ui.size) {
+                    self.ui.paste(text);
                 }
                 Vec::new()
             }
@@ -221,61 +111,45 @@ impl App {
 
     /// Ends the app, with the last actions.
     fn quit(&mut self) -> ControlFlow<Vec<Action>, Vec<Action>> {
-        self.save_position();
+        self.core.save_position();
         ControlFlow::Break(Vec::new())
     }
 
-    /// Handles the result of background work, and keeps the selected item of the Downloads tab.
+    /// Handles the result of background work, and keeps the items selected whose rows it moves.
     fn handle_result(&mut self, event: Event) -> Vec<Action> {
+        // A check for updates can move the rows of the Downloads tab and of the open episode list.
         // A download that ends while another tab is open leaves the selection on its row.
-        let follows = self.tab == Tab::Downloads || matches!(event, Event::FeedChecked { .. });
-        let selected = self.selected_download().filter(|_| follows);
-        let selected = selected.map(|item| item.key);
+        let is_check = matches!(event, Event::FeedChecked { .. });
+        let follows = self.ui.tab == Tab::Downloads || is_check;
+        let download = self.ui.selected_download(&self.core);
+        let download = download.filter(|_| follows).map(|item| item.key);
+        let episode = self.ui.selected_episode(&self.core).filter(|_| is_check);
         let actions = self.apply_result(event);
-        if let Some(item) = selected {
-            self.reselect_download(&item);
+        if let Some(item) = download {
+            self.ui.reselect_download(&self.core, &item);
+        }
+        if let Some(item) = episode {
+            self.ui.reselect_episode(&self.core, &item);
         }
         actions
     }
 
+    /// Hands `event` to the screen if only the screen needs it, and otherwise to the logic.
     fn apply_result(&mut self, event: Event) -> Vec<Action> {
         match event {
-            Event::FeedLoaded { url, result } => self.feed_loaded(&url, result),
-            Event::TracksLoaded { url, result } => self.tracks_loaded(&url, result),
-            Event::Tick(time) => {
-                self.speeds.tick(time);
-                self.count_listening(time);
-                self.tick(time)
-            }
-            Event::FeedChecked { id, result } => self.feed_checked(id, result),
-            Event::SaveFailed(reason) => self.save_failed(&reason),
             Event::ClipboardRead(result) => self.clipboard_read(result),
-            Event::Started(_)
-            | Event::DownloadProgress { .. }
-            | Event::DownloadFinished { .. }
-            | Event::FileDeleted { .. } => self.handle_file_event(event),
-            event => self.handle_other_event(event),
+            Event::YtDlpVersion(result) => {
+                self.ui.about.version = Some(result);
+                Vec::new()
+            }
+            event => self.core.handle_result(event),
         }
-    }
-
-    fn handle_other_event(&mut self, event: Event) -> Vec<Action> {
-        match event {
-            Event::LocalTime(now) => self.set_local_time(now),
-            Event::YtDlpVersion(result) => self.about.version = Some(result),
-            Event::Playback(event) => return self.handle_playback_event(event),
-            _ => {}
-        }
-        Vec::new()
     }
 
     /// Whether a tick at `time`, the time since the start of the program, would change the screen:
     /// only a tick in a new second does, because it moves the speed chart on (charts FR-7).
     pub fn is_new_second(&self, time: Duration) -> bool {
-        self.speeds.ends_second(time)
-    }
-
-    fn save_failed(&mut self, reason: &str) -> Vec<Action> {
-        self.show_error(|texts| (texts.cannot_save_library)(reason))
+        self.core.is_new_second(time)
     }
 
     fn is_quit(&self, key: &KeyEvent) -> bool {
@@ -283,18 +157,19 @@ impl App {
             KeyCode::Char('c') => key.modifiers.contains(KeyModifiers::CONTROL),
             // Dialogs are not visible on a small terminal, so they do not block `q` there.
             KeyCode::Char('q') => {
-                !has_command_modifier(key) && (self.dialog.is_none() || is_too_small(self.size))
+                !has_command_modifier(key)
+                    && (self.ui.dialog.is_none() || is_too_small(self.ui.size))
             }
             _ => false,
         }
     }
 
     fn handle_key(&mut self, key: &KeyEvent) -> Vec<Action> {
-        if is_too_small(self.size) {
+        if is_too_small(self.ui.size) {
             return Vec::new();
         }
         // Before the modifier check, which would drop `Ctrl+V` (url-paste FR-4).
-        if self.is_input_open() && is_paste_key(key) {
+        if self.ui.is_input_open() && is_paste_key(key) {
             return vec![Action::ReadClipboard { primary: false }];
         }
         if has_command_modifier(key) {
@@ -305,10 +180,10 @@ impl App {
 
     /// Handles a key without Ctrl or Alt, in the open dialog or else the main screen.
     fn handle_plain_key(&mut self, code: KeyCode) -> Vec<Action> {
-        match self.dialog {
+        match self.ui.dialog {
             Some(Dialog::Help) => {
                 if matches!(code, KeyCode::Char('?') | KeyCode::Esc) {
-                    self.dialog = None;
+                    self.ui.dialog = None;
                 }
             }
             Some(Dialog::Input(..)) => return self.handle_input_key(code),
@@ -321,7 +196,7 @@ impl App {
 
     /// Handles a key while an input dialog is open.
     fn handle_input_key(&mut self, code: KeyCode) -> Vec<Action> {
-        let Some(Dialog::Input(kind, input)) = &mut self.dialog else {
+        let Some(Dialog::Input(kind, input)) = &mut self.ui.dialog else {
             return Vec::new();
         };
         match code {
@@ -339,7 +214,7 @@ impl App {
                     Input::Track => self.submit_track_url(input),
                 };
             }
-            KeyCode::Esc => self.dialog = None,
+            KeyCode::Esc => self.ui.dialog = None,
             _ => {}
         }
         Vec::new()
@@ -350,10 +225,10 @@ impl App {
         if !matches!(code, KeyCode::Char('y' | 'n') | KeyCode::Esc) {
             return Vec::new();
         }
-        let dialog = self.dialog.take().filter(|_| code == KeyCode::Char('y'));
+        let dialog = self.ui.dialog.take().filter(|_| code == KeyCode::Char('y'));
         match dialog {
             Some(Dialog::RemovePodcast) => self.remove_selected_podcast(),
-            Some(Dialog::DeleteFile { file, .. }) => self.delete_file(&file),
+            Some(Dialog::DeleteFile { file, .. }) => self.core.delete_file(&file),
             Some(Dialog::RemoveList) => self.remove_selected_list(),
             Some(Dialog::RemoveItem) => self.remove_selected_item(),
             Some(Dialog::RemoveTrack) => self.remove_selected_track(),
@@ -367,13 +242,13 @@ impl App {
             return actions;
         }
         match code {
-            KeyCode::Char('?') => self.dialog = Some(Dialog::Help),
-            KeyCode::Tab => self.tab = self.tab.next(),
-            KeyCode::BackTab => self.tab = self.tab.previous(),
-            KeyCode::Char('r') => return self.start_check(true),
+            KeyCode::Char('?') => self.ui.dialog = Some(Dialog::Help),
+            KeyCode::Tab => self.ui.tab = self.ui.tab.next(),
+            KeyCode::BackTab => self.ui.tab = self.ui.tab.previous(),
+            KeyCode::Char('r') => return self.core.start_check(true),
             KeyCode::Char(digit @ '1'..='9') => {
                 let tab = Tab::ALL.get(usize::from(digit as u8 - b'1'));
-                self.tab = tab.copied().unwrap_or(self.tab);
+                self.ui.tab = tab.copied().unwrap_or(self.ui.tab);
             }
             _ => return self.handle_tab_key(code),
         }
@@ -382,7 +257,7 @@ impl App {
 
     /// Handles a key whose meaning depends on the tab.
     fn handle_tab_key(&mut self, code: KeyCode) -> Vec<Action> {
-        match self.tab {
+        match self.ui.tab {
             Tab::Podcasts => self.handle_podcasts_key(code),
             Tab::Lists => self.handle_lists_key(code),
             Tab::Tracks => self.handle_tracks_key(code),
@@ -401,247 +276,42 @@ impl App {
         list: Option<String>,
     ) -> Vec<Action> {
         match code {
-            KeyCode::Enter => self.play(item, list),
-            KeyCode::Char('d') => self.request_download(item),
+            KeyCode::Enter => self.core.play(item, list),
+            KeyCode::Char('d') => self.core.request_download(item),
             KeyCode::Char('p') => self.choose_list(item),
             _ => Vec::new(),
         }
     }
 
-    /// Shows a message in the status line. It may hold text from outside.
-    fn show(&mut self, message: &str) {
-        self.message = Some((clean(message), false));
+    /// Shows an error message, and returns the action that logs it in English.
+    fn show_error(&mut self, text: impl Fn(&Texts) -> String + 'static) -> Vec<Action> {
+        let (notice, log) = Notice::error(text);
+        self.ui.show(&notice);
+        vec![log]
     }
 
-    /// Shows an error message like [`App::show`], and returns the action that logs it in English.
-    fn show_error(&mut self, message: impl Fn(&Texts) -> String) -> Vec<Action> {
-        self.message = Some((clean(&message(self.texts)), true));
-        vec![Action::Log(clean(&message(Language::En.texts())))]
-    }
-
-    /// Adds pasted `text` at the end of the open input, with a space for each line break, tab and
-    /// other control character (url-paste FR-2). Without an open input dialog, it does nothing
-    /// (FR-3). It never submits the input.
-    fn paste(&mut self, text: &str) {
-        if let Some(Dialog::Input(_, input)) = &mut self.dialog {
-            input.extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
-        }
-    }
-
-    /// Whether an input dialog is open, the only dialog that takes pasted text.
-    fn is_input_open(&self) -> bool {
-        matches!(self.dialog, Some(Dialog::Input(..)))
+    /// Shows that `url` is loading.
+    fn show_loading(&mut self, url: &str) {
+        let url = url.to_owned();
+        self.ui
+            .show(&Notice::info(move |texts| (texts.loading)(&url)));
     }
 
     /// Applies the text read from the clipboard, or shows why it cannot be read (url-paste FR-6).
     fn clipboard_read(&mut self, result: Result<String, String>) -> Vec<Action> {
         match result {
             Ok(text) => {
-                self.paste(&text);
+                self.ui.paste(&text);
                 Vec::new()
             }
-            Err(reason) => self.show_error(|texts| (texts.cannot_paste)(&reason)),
+            Err(reason) => self.show_error(move |texts| (texts.cannot_paste)(&reason)),
         }
     }
 
     /// Draws the whole screen, or only the size message when the terminal is too small.
     pub fn draw(&mut self, frame: &mut Frame) {
-        self.draw_screen(frame);
-        paint(frame, self.theme);
+        self.ui.draw(&self.core, frame);
     }
-
-    fn draw_screen(&mut self, frame: &mut Frame) {
-        let area = frame.area();
-        self.size = area.as_size();
-        self.hits = Hits::default();
-        if is_too_small(self.size) {
-            frame.render_widget((self.texts.too_small)(self.size, MIN_SIZE), area);
-            return;
-        }
-
-        let [tab_bar, content, player, status] = area.layout(&Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Fill(1),
-            Constraint::Length(self.player_height()),
-            Constraint::Length(1),
-        ]));
-        self.draw_tab_bar(frame, tab_bar);
-        self.draw_content(frame, content);
-        let panel = panel(self.texts.player, self.theme).title_bottom(self.volume_line());
-        let inside = panel.inner(player);
-        let (text, bar) = self.player_line(usize::from(inside.width));
-        self.hits.bar = bar.map_or_else(Rect::default, |x| player::bar_area(inside, x));
-        frame.render_widget(panel, player);
-        // The player row is the last row inside the panel, below the wave (player-wave FR-2, FR-3).
-        let [wave, row] = inside.layout(&Layout::vertical([
-            Constraint::Fill(1),
-            Constraint::Length(1),
-        ]));
-        frame.render_widget(Paragraph::new(text), row);
-        self.draw_wave(frame, wave);
-        if let Some(meter) = self.meter_line() {
-            // Columns `W`-19 to `W`-2 of the top border (charts FR-1).
-            let x = player.right().saturating_sub(20);
-            frame.render_widget(meter, Rect::new(x, player.y, 18, 1).intersection(player));
-        }
-        self.draw_status(frame, status);
-        self.draw_open_dialog(frame);
-    }
-
-    /// Draws the tabs, and the banner of the theme after them if it fits.
-    fn draw_tab_bar(&mut self, frame: &mut Frame, area: Rect) {
-        let theme = self.theme;
-        let labels: Vec<Line> = (1..)
-            .zip(Tab::ALL)
-            .map(|(key, tab)| {
-                let (title, ..) = tab.texts(self.texts);
-                let key = Span::styled(key.to_string(), theme.style(Part::TabNumber));
-                Line::from(vec![" ".into(), key, format!(" {title} ").into()])
-            })
-            .collect();
-        self.hits.tabs = mouse::tab_areas(&labels, area);
-        // The labels, one divider between each two, without the space at the end.
-        let tabs_width = labels.iter().map(Line::width).sum::<usize>() + labels.len() - 2;
-        let tabs = Tabs::new(labels)
-            .padding("", "")
-            .select(self.tab as usize)
-            .highlight_style(Style::new().reversed());
-        frame.render_widget(tabs, area);
-        let tabs_width = u16::try_from(tabs_width).unwrap_or(u16::MAX);
-        if let Some(x) = theme.banner_x(tabs_width, area.width) {
-            let banner = Span::styled(BANNER, theme.style(Part::Banner));
-            let width = area.width - x;
-            frame.render_widget(banner, Rect { x, width, ..area });
-        }
-    }
-
-    /// Draws the message in the status line, or the key hints when there is none.
-    fn draw_status(&self, frame: &mut Frame, area: Rect) {
-        let Some((message, error)) = &self.message else {
-            let max_width = usize::from(area.width - 1);
-            let line = hints::hints_line(self.texts.key_hints, &self.hints(), max_width);
-            frame.render_widget(line, area);
-            return;
-        };
-        let message = cut(message, usize::from(area.width - 1));
-        let style = if *error {
-            self.theme.style(Part::Error)
-        } else {
-            Style::new()
-        };
-        let line = Line::from(vec![" ".into(), Span::styled(message, style)]);
-        frame.render_widget(line, area);
-    }
-
-    fn draw_content(&mut self, frame: &mut Frame, area: Rect) {
-        // The About tab has no list, so clicks find nothing (about-tab FR-2). The rows of an empty
-        // view hold no item, so clicks on them find none.
-        if self.tab != Tab::About {
-            self.hits.list = panel("", self.theme).inner(area);
-        }
-        if self.is_tab_empty() {
-            let (title, text, guide) = self.tab.texts(self.texts);
-            let panel = panel(title, self.theme);
-            frame.render_widget(Paragraph::new(guided(text, guide)).block(panel), area);
-            return;
-        }
-        match self.tab {
-            Tab::Podcasts => self.draw_podcasts(frame, area),
-            Tab::Lists => self.draw_lists(frame, area),
-            Tab::Tracks => self.draw_tracks(frame, area),
-            Tab::Downloads => self.draw_downloads(frame, area),
-            Tab::About => self.draw_about(frame, area),
-        }
-    }
-
-    /// Whether the selected tab shows only what to do first. The Downloads tab draws that itself,
-    /// above its charts.
-    fn is_tab_empty(&self) -> bool {
-        match self.tab {
-            Tab::Podcasts => self.library.podcasts.is_empty(),
-            Tab::Lists => self.library.lists.is_empty(),
-            Tab::Tracks => self.library.tracks.is_empty(),
-            Tab::Downloads | Tab::About => false,
-        }
-    }
-
-    fn draw_open_dialog(&mut self, frame: &mut Frame) {
-        let (texts, theme) = (self.texts, self.theme);
-        let text_width = usize::from(DIALOG_SIZE.width - PANEL_MARGIN);
-        let (size, title, text) = match &mut self.dialog {
-            None => return,
-            Some(Dialog::Help) => (help::SIZE, texts.help, help::text(texts)),
-            Some(Dialog::Input(kind, input)) => {
-                let title = match kind {
-                    Input::Podcast => texts.add_podcast,
-                    Input::NewList => texts.new_list,
-                    Input::RenameList => texts.rename_list,
-                    Input::Track => texts.add_track_url,
-                };
-                let text = format!("{}\n{}", end(&clean(input), text_width), texts.input_keys);
-                (DIALOG_SIZE, title, text)
-            }
-            Some(Dialog::ChooseList { selection, .. }) => {
-                lists::draw_choice(frame, &self.library.lists, selection, texts, theme);
-                return;
-            }
-            Some(_) => {
-                let (title, question) = self.confirmation(text_width);
-                let text = format!("{question}\n{}", texts.confirm_keys);
-                (DIALOG_SIZE, title, text)
-            }
-        };
-        draw_dialog(frame, size, title, &text, theme);
-    }
-
-    /// The title and the question of the open confirmation dialog, at most `max_width` cells wide.
-    fn confirmation(&self, max_width: usize) -> (&'static str, String) {
-        let texts = self.texts;
-        let remove = |title: &str| fit_question(texts.remove_question, title, max_width);
-        match &self.dialog {
-            Some(Dialog::RemovePodcast) => (texts.remove_podcast, self.remove_question(max_width)),
-            Some(Dialog::DeleteFile { title, .. }) => {
-                let question = fit_question(texts.delete_question, title, max_width);
-                (texts.delete_file, question)
-            }
-            Some(Dialog::RemoveList) => {
-                let name = self.selected_list().map_or("", |list| &list.name);
-                (texts.remove_list, remove(name))
-            }
-            Some(Dialog::RemoveItem) => {
-                let item = self.selected_item();
-                let title = item.map_or_else(String::new, |item| self.title(&item));
-                (texts.remove_from_list, remove(&title))
-            }
-            Some(Dialog::RemoveTrack) => (texts.remove_track, remove(self.selected_title())),
-            _ => ("", String::new()),
-        }
-    }
-}
-
-/// The text of an empty view: `text` on its first row and `guide` on its third (easy-controls FR-5).
-fn guided(text: &str, guide: &str) -> String {
-    format!("{text}\n\n{guide}")
-}
-
-impl App {
-    /// The number of list rows that the content panel shows, which a page key moves by.
-    fn page(&self) -> usize {
-        // The tab bar, the status line, the borders of the content panel, the player panel,
-        // and in the Downloads tab the empty row and the two charts below the list (charts FR-5).
-        let charts = if self.tab == Tab::Downloads { 3 } else { 0 };
-        let fixed = 4 + self.player_height() + charts;
-        usize::from(self.size.height.saturating_sub(fixed))
-    }
-
-    /// The rows of the player panel on the current screen (player-wave FR-1).
-    fn player_height(&self) -> u16 {
-        player::panel_height(self.size.height, self.player.loaded_item().is_some())
-    }
-}
-
-fn is_too_small(size: Size) -> bool {
-    size.width < MIN_SIZE.width || size.height < MIN_SIZE.height
 }
 
 /// Whether `key` is `Ctrl+V` or `Shift+Insert`, which paste the clipboard (url-paste FR-4).
@@ -666,6 +336,7 @@ mod tests {
     use ratatui::crossterm::event::KeyEventKind;
 
     use super::*;
+    use crate::Theme;
     use crate::{Episode, ItemState, PlaybackEvent, Podcast};
 
     /// The rows of the screen that `app` draws, without spaces at the end.
@@ -907,13 +578,13 @@ mod tests {
     /// The app with the `Add podcast` input open, holding `input`.
     fn with_input(input: &str) -> App {
         let mut app = App::new(Size::new(80, 24), dark(), Library::default());
-        app.dialog = Some(Dialog::Input(Input::Podcast, input.to_owned()));
+        app.ui.dialog = Some(Dialog::Input(Input::Podcast, input.to_owned()));
         app
     }
 
     /// The text that the open input holds, or `None` without an input dialog.
     fn input(app: &App) -> Option<&str> {
-        match &app.dialog {
+        match &app.ui.dialog {
             Some(Dialog::Input(_, input)) => Some(input),
             _ => None,
         }
@@ -922,21 +593,21 @@ mod tests {
     #[test]
     fn url_paste_fr_2_text_is_added_at_the_end() {
         let mut app = with_input("ab");
-        app.paste("cd");
+        app.ui.paste("cd");
         assert_eq!(input(&app), Some("abcd"));
     }
 
     #[test]
     fn url_paste_fr_2_empty_text_changes_nothing() {
         let mut app = with_input("ab");
-        app.paste("");
+        app.ui.paste("");
         assert_eq!(input(&app), Some("ab"));
     }
 
     #[test]
     fn url_paste_fr_2_only_whitespace_is_kept_as_spaces() {
         let mut app = with_input("ab");
-        app.paste("  \t\n");
+        app.ui.paste("  \t\n");
         assert_eq!(input(&app), Some("ab    "));
     }
 
@@ -944,37 +615,37 @@ mod tests {
     #[test]
     fn url_paste_fr_2_crlf_and_tab_become_spaces() {
         let mut app = with_input("ab");
-        app.paste("c\r\nd\te");
+        app.ui.paste("c\r\nd\te");
         assert_eq!(input(&app), Some("abc  d e"));
     }
 
     #[test]
     fn url_paste_fr_2_trailing_line_break_becomes_a_space() {
         let mut app = with_input("");
-        app.paste("https://a.example/rss\n");
+        app.ui.paste("https://a.example/rss\n");
         assert_eq!(input(&app), Some("https://a.example/rss "));
     }
 
     #[test]
     fn url_paste_fr_2_other_control_characters_become_spaces() {
         let mut app = with_input("");
-        app.paste("a\x1b[31mb\x7f");
+        app.ui.paste("a\x1b[31mb\x7f");
         assert_eq!(input(&app), Some("a [31mb "));
     }
 
     #[test]
     fn url_paste_fr_3_without_a_dialog_nothing_changes() {
         let mut app = App::new(Size::new(80, 24), dark(), Library::default());
-        app.paste("a");
-        assert!(app.dialog.is_none());
+        app.ui.paste("a");
+        assert!(app.ui.dialog.is_none());
     }
 
     #[test]
     fn url_paste_fr_3_confirmation_dialog_is_kept() {
         let mut app = App::new(Size::new(80, 24), dark(), Library::default());
-        app.dialog = Some(Dialog::RemovePodcast);
-        app.paste("y");
-        assert!(matches!(app.dialog, Some(Dialog::RemovePodcast)));
+        app.ui.dialog = Some(Dialog::RemovePodcast);
+        app.ui.paste("y");
+        assert!(matches!(app.ui.dialog, Some(Dialog::RemovePodcast)));
     }
 
     /// C-11: a full-width character that does not fit is left out, not cut in half.

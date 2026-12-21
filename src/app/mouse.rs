@@ -6,8 +6,10 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::ListState;
 
+use super::App;
+use super::core::Core;
 use super::tab::Tab;
-use super::{App, is_too_small};
+use super::ui::{Ui, is_too_small};
 use crate::Action;
 
 /// The areas of the last drawn screen that react to clicks. An empty area reacts to none.
@@ -42,10 +44,10 @@ impl App {
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent) -> Vec<Action> {
         // Anywhere on the screen, as terminals paste the selection (url-paste FR-4).
         let middle = mouse.kind == MouseEventKind::Down(MouseButton::Middle);
-        if middle && self.is_input_open() && !is_too_small(self.size) {
+        if middle && self.ui.is_input_open() && !is_too_small(self.ui.size) {
             return vec![Action::ReadClipboard { primary: true }];
         }
-        if self.dialog.is_some() || is_too_small(self.size) {
+        if self.ui.dialog.is_some() || is_too_small(self.ui.size) {
             return Vec::new();
         }
         match mouse.kind {
@@ -59,10 +61,10 @@ impl App {
     }
 
     fn click(&mut self, position: Position) -> Vec<Action> {
-        let hits = &self.hits;
+        let hits = &self.ui.hits;
         let mut tabs = Tab::ALL.into_iter().zip(&hits.tabs);
         if let Some((tab, _)) = tabs.find(|(_, area)| area.contains(position)) {
-            self.tab = tab;
+            self.ui.tab = tab;
             return Vec::new();
         }
         if hits.bar.contains(position) {
@@ -77,8 +79,8 @@ impl App {
     /// Selects the item in the shown `row` of the current list, counted from 0, or opens it if it
     /// is selected (FR-11).
     fn click_row(&mut self, row: usize) -> Vec<Action> {
-        let count = self.current_count();
-        let list = self.current_list();
+        let count = self.ui.current_count(&self.core);
+        let list = self.ui.current_list();
         let index = list.offset() + row;
         if index >= count {
             return Vec::new();
@@ -89,7 +91,9 @@ impl App {
         list.select(Some(index));
         Vec::new()
     }
+}
 
+impl Ui {
     /// The selection of the list that the content panel shows.
     fn current_list(&mut self) -> &mut ListState {
         match self.tab {
@@ -102,28 +106,28 @@ impl App {
     }
 
     /// The number of items of the list that the content panel shows.
-    fn current_count(&self) -> usize {
+    fn current_count(&self, core: &Core) -> usize {
         match self.tab {
-            Tab::Podcasts => self.podcasts_count(),
-            Tab::Lists => self.lists_count(),
-            Tab::Tracks => self.library.tracks.len(),
-            Tab::Downloads | Tab::About => self.listed_downloads().len(),
+            Tab::Podcasts => self.podcasts_count(core),
+            Tab::Lists => self.lists_count(core),
+            Tab::Tracks => core.library().tracks.len(),
+            Tab::Downloads | Tab::About => core.listed_downloads().len(),
         }
     }
 
     /// The number of rows of the open episode list, or else of the podcast list.
-    fn podcasts_count(&self) -> usize {
+    fn podcasts_count(&self, core: &Core) -> usize {
         match self.episodes {
-            Some(_) => self.selected_podcast().map_or(0, |p| p.episodes.len()),
-            None => self.library.podcasts.len(),
+            Some(_) => self.selected_podcast(core).map_or(0, |p| p.episodes.len()),
+            None => core.library().podcasts.len(),
         }
     }
 
     /// The number of rows of the open list, or else of the overview of the lists.
-    fn lists_count(&self) -> usize {
+    pub(super) fn lists_count(&self, core: &Core) -> usize {
         match self.items {
-            Some(_) => self.selected_list().map_or(0, |l| l.items.len()),
-            None => self.library.lists.len(),
+            Some(_) => self.selected_list(core).map_or(0, |l| l.items.len()),
+            None => core.library().lists.len(),
         }
     }
 }

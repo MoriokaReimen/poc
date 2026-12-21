@@ -1,31 +1,32 @@
 //! The key hints in the status line (easy-controls FR-1 to FR-4).
 
-use super::App;
+use super::core::Core;
 use super::tab::Tab;
+use super::ui::Ui;
 use crate::widgets::width;
 
 /// A key and its description in the help dialog.
 type Hint = (&'static str, &'static str);
 
-impl App {
+impl Ui {
     /// The hints of the current view, after `? Help` and `q Quit` (FR-2). A dialog does not change
     /// them (FR-4).
-    pub(super) fn hints(&self) -> Vec<Hint> {
+    pub(super) fn hints(&self, core: &Core) -> Vec<Hint> {
         let t = self.texts;
         let (enter, add, remove) = (("Enter", t.open_or_play), ("a", t.add), ("x", t.remove));
         match self.tab {
-            Tab::Podcasts => self.podcast_hints(),
-            Tab::Lists => self.list_hints(),
-            Tab::Tracks if self.library.tracks.is_empty() => vec![add],
+            Tab::Podcasts => self.podcast_hints(core),
+            Tab::Lists => self.list_hints(core),
+            Tab::Tracks if core.library().tracks.is_empty() => vec![add],
             Tab::Tracks => vec![enter, ("d", t.download), ("p", t.add_to_list), add, remove],
-            Tab::Downloads if self.listed_downloads().is_empty() => Vec::new(),
+            Tab::Downloads if core.listed_downloads().is_empty() => Vec::new(),
             Tab::Downloads => vec![enter, remove],
             Tab::About => Vec::new(),
         }
     }
 
     /// The hints of the Podcasts tab and of the episode list.
-    fn podcast_hints(&self) -> Vec<Hint> {
+    fn podcast_hints(&self, core: &Core) -> Vec<Hint> {
         let t = self.texts;
         if self.episodes.is_some() {
             let back = ("Esc", t.close_or_go_back);
@@ -35,7 +36,7 @@ impl App {
                 ("p", t.add_to_list),
                 back,
             ]
-        } else if self.library.podcasts.is_empty() {
+        } else if core.library().podcasts.is_empty() {
             vec![("a", t.add)]
         } else {
             let check = ("r", t.check_for_updates);
@@ -49,7 +50,7 @@ impl App {
     }
 
     /// The hints of the My Lists tab and of an open list, also an empty one.
-    fn list_hints(&self) -> Vec<Hint> {
+    fn list_hints(&self, core: &Core) -> Vec<Hint> {
         let t = self.texts;
         if self.items.is_some() {
             let back = ("Esc", t.close_or_go_back);
@@ -59,7 +60,7 @@ impl App {
                 ("x", t.remove),
                 back,
             ]
-        } else if self.library.lists.is_empty() {
+        } else if core.library().lists.is_empty() {
             vec![("a", t.add)]
         } else {
             let rename = ("e", t.rename_list);
