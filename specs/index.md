@@ -28,4 +28,5 @@ description: Requirements for Podcast on Console features and the app-wide contr
 * [Easy controls](easy-controls/requirement.md) - Show the keys of the current view, explain empty tabs, add page keys and mouse support.
 * [Charts](charts/requirement.md) - Show a live sound meter in the player, and download speed, download progress and storage use as charts.
 * [Player wave](player-wave/requirement.md) - Show a live waveform of the playing sound in a player panel that grows to a third of the screen while an item is loaded.
+* [URL paste](url-paste/requirement.md) - Paste text into input dialogs from the terminal, the clipboard or the mouse selection.
 * [About tab](about-tab/requirement.md) - Add a fifth tab with the version, file locations, yt-dlp status, a library summary and a chart of listening time.
