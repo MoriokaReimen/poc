@@ -34,7 +34,7 @@ The terminal is 80x24, the theme is `dark` and the app uses an in-memory screen,
 
 - AC-1 (FR-1): Given nothing is loaded, the screen equals the fixture of the latest feature (`easy-controls` / `volume-control`): rows 21 to 23 are the player panel.
 - AC-2 (FR-1, FR-2, FR-3): Given `E1` plays, then row 15 is the bottom border of the content panel (`╰`, `─`, `╯` at column 80), row 16 starts with `╭ Player `, rows 17 to 21 start with `│` and end with `│` at column 80, row 22 starts with `│ ▶ E1` and row 23 starts with `╰ ▮▮▮▮▮▮▮▮▮▮ `.
-- AC-3 (FR-1): Given an 80x25 terminal and `E1` plays, the player panel is rows 17 to 24 and row 25 is the status line; given 80x30, it is rows 21 to 29.
+- AC-3 (FR-1): Given an 80x25 terminal and `E1` plays, the player panel is rows 17 to 24 and row 25 is the status line; given 80x30, it is rows 20 to 29.
 - AC-4 (FR-1): Given `E1` plays and then playback ends with nothing after it, row 21 starts with `╭ Player ` again.
 - AC-5 (FR-6, FR-7): Given `E1` plays and 1024 samples of 0 arrive, then row 19 columns 3 to 78 are 76 `⠤` and rows 17, 18, 20 and 21 have only spaces at columns 3 to 78.
 - AC-6 (FR-7): Given 1024 samples of 1.0 arrive, row 17 columns 3 to 78 are 76 `⠉`; given 1024 samples of -1.0, row 21 columns 3 to 78 are 76 `⣀`; given 1024 samples of 2.0, row 17 columns 3 to 78 are 76 `⠉`.
