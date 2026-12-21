@@ -10,6 +10,7 @@ mod lists;
 mod mouse;
 mod player;
 mod podcasts;
+mod tab;
 mod tracks;
 mod updates;
 
@@ -28,6 +29,7 @@ use self::charts::SpeedHistory;
 use self::deletions::Deletions;
 use self::mouse::Hits;
 use self::player::Player;
+use self::tab::Tab;
 use self::updates::Updates;
 use crate::queue::Queue;
 use crate::text::Texts;
@@ -39,22 +41,9 @@ use crate::{Action, Config, Event, ItemKey, Language, Library, Paths, Theme};
 
 const MIN_SIZE: Size = Size::new(80, 24);
 
-const TAB_COUNT: usize = 5;
-/// The index of the Podcasts tab.
-const PODCASTS: usize = 0;
-/// The index of the My Lists tab.
-const LISTS: usize = 1;
-/// The index of the YouTube Music tab.
-const TRACKS: usize = 2;
-/// The index of the Downloads tab.
-const DOWNLOADS: usize = 3;
-/// The index of the About tab.
-const ABOUT: usize = 4;
-
 /// The state of the app: the library, what is selected and open, and the terminal size.
 pub struct App {
-    /// Index into the result of `tabs`.
-    tab: usize,
+    tab: Tab,
     dialog: Option<Dialog>,
     /// The message in the status line, in the language of the screen, and whether it is an error.
     message: Option<(String, bool)>,
@@ -132,7 +121,7 @@ impl App {
     /// English texts, so resolve the language first. `library` is what the last run saved.
     pub fn new(size: Size, config: Config, library: Library) -> Self {
         Self {
-            tab: PODCASTS,
+            tab: Tab::Podcasts,
             dialog: None,
             message: None,
             podcasts: ListState::default().with_selected(Some(0)),
@@ -212,7 +201,7 @@ impl App {
     /// Handles the result of background work, and keeps the selected item of the Downloads tab.
     fn handle_result(&mut self, event: Event) -> Vec<Action> {
         // A download that ends while another tab is open leaves the selection on its row.
-        let follows = self.tab == DOWNLOADS || matches!(event, Event::FeedChecked { .. });
+        let follows = self.tab == Tab::Downloads || matches!(event, Event::FeedChecked { .. });
         let selected = self.selected_download().filter(|_| follows);
         let selected = selected.map(|item| item.key);
         let actions = self.apply_result(event);
@@ -351,10 +340,13 @@ impl App {
         }
         match code {
             KeyCode::Char('?') => self.dialog = Some(Dialog::Help),
-            KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
-            KeyCode::BackTab => self.tab = (self.tab + TAB_COUNT - 1) % TAB_COUNT,
+            KeyCode::Tab => self.tab = self.tab.next(),
+            KeyCode::BackTab => self.tab = self.tab.previous(),
             KeyCode::Char('r') => return self.start_check(true),
-            KeyCode::Char(digit @ '1'..='5') => self.tab = usize::from(digit as u8 - b'1'),
+            KeyCode::Char(digit @ '1'..='9') => {
+                let tab = Tab::ALL.get(usize::from(digit as u8 - b'1'));
+                self.tab = tab.copied().unwrap_or(self.tab);
+            }
             _ => return self.handle_tab_key(code),
         }
         Vec::new()
@@ -363,11 +355,11 @@ impl App {
     /// Handles a key whose meaning depends on the tab.
     fn handle_tab_key(&mut self, code: KeyCode) -> Vec<Action> {
         match self.tab {
-            PODCASTS => self.handle_podcasts_key(code),
-            LISTS => self.handle_lists_key(code),
-            TRACKS => self.handle_tracks_key(code),
-            DOWNLOADS => self.handle_downloads_key(code),
-            _ => Vec::new(),
+            Tab::Podcasts => self.handle_podcasts_key(code),
+            Tab::Lists => self.handle_lists_key(code),
+            Tab::Tracks => self.handle_tracks_key(code),
+            Tab::Downloads => self.handle_downloads_key(code),
+            Tab::About => Vec::new(),
         }
     }
 
@@ -472,8 +464,9 @@ impl App {
     fn draw_tab_bar(&mut self, frame: &mut Frame, area: Rect) {
         let theme = self.theme;
         let labels: Vec<Line> = (1..)
-            .zip(tabs(self.texts))
-            .map(|(key, (title, ..))| {
+            .zip(Tab::ALL)
+            .map(|(key, tab)| {
+                let (title, ..) = tab.texts(self.texts);
                 let key = Span::styled(key.to_string(), theme.style(Part::TabNumber));
                 Line::from(vec![" ".into(), key, format!(" {title} ").into()])
             })
@@ -483,7 +476,7 @@ impl App {
         let tabs_width = labels.iter().map(Line::width).sum::<usize>() + labels.len() - 2;
         let tabs = Tabs::new(labels)
             .padding("", "")
-            .select(self.tab)
+            .select(self.tab as usize)
             .highlight_style(Style::new().reversed());
         frame.render_widget(tabs, area);
         let tabs_width = u16::try_from(tabs_width).unwrap_or(u16::MAX);
@@ -513,32 +506,35 @@ impl App {
     }
 
     fn draw_content(&mut self, frame: &mut Frame, area: Rect) {
-        if self.tab == ABOUT {
-            // No list, so clicks find nothing (FR-2).
-            self.draw_about(frame, area);
+        // The About tab has no list, so clicks find nothing (about-tab FR-2). The rows of an empty
+        // view hold no item, so clicks on them find none.
+        if self.tab != Tab::About {
+            self.hits.list = panel("", self.theme).inner(area);
+        }
+        if self.is_tab_empty() {
+            let (title, text, guide) = self.tab.texts(self.texts);
+            let panel = panel(title, self.theme);
+            frame.render_widget(Paragraph::new(guided(text, guide)).block(panel), area);
             return;
         }
-        // The rows of an empty view hold no item, so clicks on them find none.
-        self.hits.list = panel("", self.theme).inner(area);
-        if self.tab == PODCASTS && !self.library.podcasts.is_empty() {
-            self.draw_podcasts(frame, area);
-            return;
+        match self.tab {
+            Tab::Podcasts => self.draw_podcasts(frame, area),
+            Tab::Lists => self.draw_lists(frame, area),
+            Tab::Tracks => self.draw_tracks(frame, area),
+            Tab::Downloads => self.draw_downloads(frame, area),
+            Tab::About => self.draw_about(frame, area),
         }
-        if self.tab == LISTS && !self.library.lists.is_empty() {
-            self.draw_lists(frame, area);
-            return;
+    }
+
+    /// Whether the selected tab shows only what to do first. The Downloads tab draws that itself,
+    /// above its charts.
+    fn is_tab_empty(&self) -> bool {
+        match self.tab {
+            Tab::Podcasts => self.library.podcasts.is_empty(),
+            Tab::Lists => self.library.lists.is_empty(),
+            Tab::Tracks => self.library.tracks.is_empty(),
+            Tab::Downloads | Tab::About => false,
         }
-        if self.tab == TRACKS && !self.library.tracks.is_empty() {
-            self.draw_tracks(frame, area);
-            return;
-        }
-        if self.tab == DOWNLOADS {
-            self.draw_downloads(frame, area);
-            return;
-        }
-        let (title, text, guide) = tabs(self.texts)[self.tab];
-        let panel = panel(title, self.theme);
-        frame.render_widget(Paragraph::new(guided(text, guide)).block(panel), area);
     }
 
     fn draw_open_dialog(&mut self, frame: &mut Frame) {
@@ -595,19 +591,6 @@ impl App {
     }
 }
 
-/// The title of each tab, its text while it is empty and what to do first then, in the order of
-/// the keys `1` to `5`.
-fn tabs(texts: &Texts) -> [(&'static str, &'static str, &'static str); TAB_COUNT] {
-    [
-        (texts.podcasts, texts.no_podcasts, texts.podcasts_guide),
-        (texts.my_lists, texts.no_lists, texts.lists_guide),
-        (texts.youtube_music, texts.no_tracks, texts.tracks_guide),
-        (texts.downloads, texts.no_downloads, texts.downloads_guide),
-        // The About tab is never empty.
-        (texts.about, "", ""),
-    ]
-}
-
 /// The text of an empty view: `text` on its first row and `guide` on its third (easy-controls FR-5).
 fn guided(text: &str, guide: &str) -> String {
     format!("{text}\n\n{guide}")
@@ -618,7 +601,7 @@ impl App {
     fn page(&self) -> usize {
         // The tab bar, the status line, the borders of the content panel, the player panel,
         // and in the Downloads tab the empty row and the two charts below the list (charts FR-5).
-        let charts = if self.tab == DOWNLOADS { 3 } else { 0 };
+        let charts = if self.tab == Tab::Downloads { 3 } else { 0 };
         let fixed = 4 + self.player_height() + charts;
         usize::from(self.size.height.saturating_sub(fixed))
     }
