@@ -164,11 +164,11 @@ fn player_row(end: &str) -> String {
 }
 
 /// Checks that the screen equals the fixture `text` of this feature in all rows but 5 and 24,
-/// which `easy-controls` changes.
+/// which `easy-controls` changes, and those in `changed`, which `about-tab` changes.
 #[track_caller]
-fn assert_fixture_rows_but_5_and_24(tui: &Tui, text: &str) {
+fn assert_fixture_rows_but_5_and_24(tui: &Tui, text: &str, changed: &[usize]) {
     for (row, (shown, expected)) in (1..).zip(tui.rows().iter().zip(fixture(text))) {
-        if row != 5 && row != 24 {
+        if row != 5 && row != 24 && !changed.contains(&row) {
             assert_eq!(shown, expected, "row {row}");
         }
     }
@@ -193,11 +193,12 @@ fn ac_1_start_screen_equals_fixture() {
     ));
     let expected = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/specs/easy-controls/main-80x24.txt"
+        "/specs/about-tab/main-80x24.txt"
     ));
     assert_eq!(tui.rows(), fixture(expected));
-    // easy-controls replaces this fixture and changes only rows 5 and 24 (FR-1, FR-5).
-    assert_fixture_rows_but_5_and_24(&tui, own);
+    // easy-controls replaces this fixture and changes only rows 5 and 24 (FR-1, FR-5); about-tab
+    // adds the fifth tab to row 1.
+    assert_fixture_rows_but_5_and_24(&tui, own, &[1]);
     // The shared fixture of the other tests is this one.
     assert_eq!(MAIN, expected);
 }
@@ -485,10 +486,11 @@ fn ac_9_help_equals_fixture() {
     ));
     let expected = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/specs/easy-controls/help-80x24.txt"
+        "/specs/about-tab/help-80x24.txt"
     ));
     assert_eq!(tui.rows(), fixture(expected));
-    assert_fixture_rows_but_5_and_24(&tui, own);
+    // about-tab adds the fifth tab to row 1 and makes `1-4` `1-5` in row 3.
+    assert_fixture_rows_but_5_and_24(&tui, own, &[1, 3]);
     assert_eq!(HELP, expected);
 }
 

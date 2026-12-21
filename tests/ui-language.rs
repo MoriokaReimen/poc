@@ -86,7 +86,7 @@ const STATUS_ZH_CN: &str = " ? 帮助  q 退出  a 添加";
 fn ac_1_japanese_start_screen() {
     assert_start_screen(
         &rows(&screen_80(JA, "")),
-        " 1 ポッドキャスト │ 2 マイリスト │ 3 YouTube Music │ 4 ダウンロード",
+        " 1 ポッドキャスト │ 2 マイリスト │ 3 YouTube Music │ 4 ダウンロード │ 5 情報",
         ("ポッドキャスト", "ポッドキャストはまだありません"),
         ("プレーヤー", "再生していません"),
         STATUS_JA,
@@ -97,7 +97,7 @@ fn ac_1_japanese_start_screen() {
 fn ac_2_chinese_start_screen() {
     assert_start_screen(
         &rows(&screen_80(ZH_CN, "")),
-        " 1 播客 │ 2 我的列表 │ 3 YouTube Music │ 4 下载",
+        " 1 播客 │ 2 我的列表 │ 3 YouTube Music │ 4 下载 │ 5 关于",
         ("播客", "还没有播客"),
         ("播放器", "未在播放"),
         STATUS_ZH_CN,

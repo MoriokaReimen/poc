@@ -139,6 +139,23 @@ pub(crate) struct Texts {
     pub(crate) downloads_use: fn(u128, u64) -> String,
     /// Takes the size of the terminal and the smallest supported size.
     pub(crate) too_small: fn(Size, Size) -> String,
+    /// The title of the About tab (about-tab FR-1).
+    pub(crate) about: &'static str,
+    /// Below `POC <version>` in the About tab.
+    pub(crate) description: &'static str,
+    /// The labels of the file locations in the About tab.
+    pub(crate) config: &'static str,
+    pub(crate) library: &'static str,
+    pub(crate) media: &'static str,
+    pub(crate) log: &'static str,
+    /// The version of `yt-dlp` while it is checked, when it cannot be started, and when it failed.
+    pub(crate) checking: &'static str,
+    pub(crate) not_found: &'static str,
+    pub(crate) unknown: &'static str,
+    /// Takes the numbers of podcasts, episodes, tracks and lists, and the size of the files in MB.
+    pub(crate) summary: fn(usize, usize, usize, usize, u64) -> String,
+    /// Takes the highest daily listening time of the chart in minutes.
+    pub(crate) listening_chart: fn(u64) -> String,
 }
 
 const EN: Texts = Texts {
@@ -234,6 +251,19 @@ const EN: Texts = Texts {
     deleted_played: |count| format!("Deleted played files: {count}"),
     downloads_use: |total, limit| format!("Downloads use {total} MB, limit {limit} MB"),
     too_small: |size, min| format!("Terminal too small: {size} (need {min})"),
+    about: "About",
+    description: "Podcast player for the terminal",
+    config: "Config",
+    library: "Library",
+    media: "Media",
+    log: "Log",
+    checking: "checking…",
+    not_found: "not found",
+    unknown: "unknown",
+    summary: |p, e, t, l, mb| {
+        format!("Podcasts {p}  Episodes {e}  Tracks {t}  Lists {l}  Files {mb} MB")
+    },
+    listening_chart: |n| format!("Listening, last 14 days (max {n} min)"),
 };
 
 const JA: Texts = Texts {
@@ -331,6 +361,19 @@ const JA: Texts = Texts {
     deleted_played: |count| format!("再生済みのファイルを削除しました: {count}"),
     downloads_use: |total, limit| format!("ダウンロードの合計 {total} MB (上限 {limit} MB)"),
     too_small: |size, min| format!("端末が小さすぎます: {size} ({min} が必要)"),
+    about: "情報",
+    description: "ターミナルで使うポッドキャストプレーヤー",
+    config: "設定",
+    library: "ライブラリ",
+    media: "メディア",
+    log: "ログ",
+    checking: "確認中…",
+    not_found: "見つかりません",
+    unknown: "不明",
+    summary: |p, e, t, l, mb| {
+        format!("ポッドキャスト {p}  エピソード {e}  曲 {t}  リスト {l}  ファイル {mb} MB")
+    },
+    listening_chart: |n| format!("再生時間 直近14日 (最大 {n} 分)"),
 };
 
 const ZH_CN: Texts = Texts {
@@ -426,6 +469,17 @@ const ZH_CN: Texts = Texts {
     deleted_played: |count| format!("已删除播放过的文件: {count}"),
     downloads_use: |total, limit| format!("下载占用 {total} MB，上限 {limit} MB"),
     too_small: |size, min| format!("终端太小: {size} (需要 {min})"),
+    about: "关于",
+    description: "终端播客播放器",
+    config: "配置",
+    library: "媒体库",
+    media: "媒体",
+    log: "日志",
+    checking: "检查中…",
+    not_found: "未找到",
+    unknown: "未知",
+    summary: |p, e, t, l, mb| format!("播客 {p}  单集 {e}  曲目 {t}  列表 {l}  文件 {mb} MB"),
+    listening_chart: |n| format!("收听时间，最近 14 天 (最多 {n} 分钟)"),
 };
 
 impl Language {

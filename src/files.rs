@@ -37,6 +37,45 @@ pub fn app_directory(
         .map(|base| base.join("poc"))
 }
 
+/// The full paths of the files of POC as the About tab shows them (about-tab FR-4, C-18).
+///
+/// Each one is empty when its directory cannot be determined. The default has all four empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Paths {
+    /// The configuration file `config.toml`.
+    pub config: String,
+    /// `library.json`.
+    pub library: String,
+    /// The directory of the audio files, without a `/` at its end.
+    pub media: String,
+    /// The log file `poc.log`.
+    pub log: String,
+}
+
+impl Paths {
+    /// Returns the paths for these values of `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+    /// `XDG_STATE_HOME` and `HOME`, as [`app_directory`] finds the directories. An empty value
+    /// counts as not set.
+    pub fn new(
+        xdg_config_home: Option<OsString>,
+        xdg_data_home: Option<OsString>,
+        xdg_state_home: Option<OsString>,
+        home: Option<OsString>,
+    ) -> Self {
+        let path = |xdg, default, file: &str| {
+            app_directory(xdg, home.clone(), default).map_or_else(String::new, |directory| {
+                directory.join(file).display().to_string()
+            })
+        };
+        Self {
+            config: path(xdg_config_home, ".config", "config.toml"),
+            library: path(xdg_data_home.clone(), ".local/share", LIBRARY),
+            media: path(xdg_data_home, ".local/share", MEDIA),
+            log: path(xdg_state_home, ".local/state", LOG),
+        }
+    }
+}
+
 /// The lock of a data directory, which is released when it is dropped.
 #[derive(Debug)]
 pub struct DataLock(File);
@@ -192,6 +231,58 @@ mod tests {
     /// The data directory for these values of `XDG_DATA_HOME` and `HOME`.
     fn data_dir(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
         app_directory(xdg.map(Into::into), home.map(Into::into), ".local/share")
+    }
+
+    /// The paths for these values of `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
+    /// `HOME`.
+    fn paths(
+        config: Option<&str>,
+        data: Option<&str>,
+        state: Option<&str>,
+        home: Option<&str>,
+    ) -> Paths {
+        let value = |value: Option<&str>| value.map(Into::into);
+        Paths::new(value(config), value(data), value(state), value(home))
+    }
+
+    #[test]
+    fn about_tab_ac_4_paths_come_from_the_xdg_variables() {
+        let expected = Paths {
+            config: "/c/poc/config.toml".to_owned(),
+            library: "/d/poc/library.json".to_owned(),
+            media: "/d/poc/media".to_owned(),
+            log: "/s/poc/poc.log".to_owned(),
+        };
+        assert_eq!(
+            paths(Some("/c"), Some("/d"), Some("/s"), Some("/h")),
+            expected
+        );
+        assert_eq!(paths(Some("/c"), Some("/d"), Some("/s"), None), expected);
+    }
+
+    #[test]
+    fn about_tab_fr_4_paths_default_to_the_home_directory() {
+        let expected = Paths {
+            config: "/h/.config/poc/config.toml".to_owned(),
+            library: "/h/.local/share/poc/library.json".to_owned(),
+            media: "/h/.local/share/poc/media".to_owned(),
+            log: "/h/.local/state/poc/poc.log".to_owned(),
+        };
+        assert_eq!(paths(None, None, None, Some("/h")), expected);
+        // C-18: an empty variable counts as not set.
+        assert_eq!(paths(Some(""), Some(""), Some(""), Some("/h")), expected);
+    }
+
+    #[test]
+    fn about_tab_fr_4_unknown_directories_give_empty_paths() {
+        assert_eq!(paths(None, None, None, None), Paths::default());
+        assert_eq!(paths(None, None, None, Some("")), Paths::default());
+        let only_data = Paths {
+            library: "/d/poc/library.json".to_owned(),
+            media: "/d/poc/media".to_owned(),
+            ..Paths::default()
+        };
+        assert_eq!(paths(None, Some("/d"), None, None), only_data);
     }
 
     #[test]
