@@ -167,6 +167,9 @@ pub enum Event {
         /// The reason.
         error: PlayError,
     },
+    /// [`Action::ReadClipboard`] has ended: the text of the clipboard or primary selection, or the
+    /// reason why it cannot be read (url-paste FR-5, FR-6).
+    ClipboardRead(Result<String, String>),
 }
 
 /// A signal that ends the app.

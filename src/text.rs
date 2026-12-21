@@ -72,6 +72,8 @@ pub(crate) struct Texts {
     pub(crate) removed: fn(&str) -> String,
     /// Takes a reason.
     pub(crate) cannot_save_library: fn(&str) -> String,
+    /// Takes the reason why the clipboard cannot be read (url-paste FR-6).
+    pub(crate) cannot_paste: fn(&str) -> String,
     pub(crate) not_a_feed: &'static str,
     pub(crate) no_audio: &'static str,
     pub(crate) queued: &'static str,
@@ -207,6 +209,7 @@ const EN: Texts = Texts {
     cannot_load: |url, reason| format!("Cannot load {url}: {reason}"),
     removed: |title| format!("Removed: {title}"),
     cannot_save_library: |reason| format!("Cannot save library: {reason}"),
+    cannot_paste: |reason| format!("Cannot paste: {reason}"),
     not_a_feed: "not an RSS or Atom feed",
     no_audio: "no audio episodes",
     queued: "queued",
@@ -315,6 +318,7 @@ const JA: Texts = Texts {
     cannot_load: |url, reason| format!("読み込めません: {url}: {reason}"),
     removed: |title| format!("削除しました: {title}"),
     cannot_save_library: |reason| format!("ライブラリを保存できません: {reason}"),
+    cannot_paste: |reason| format!("貼り付けできません: {reason}"),
     not_a_feed: "RSS/Atomフィードではありません",
     no_audio: "音声のエピソードがありません",
     queued: "待機中",
@@ -425,6 +429,7 @@ const ZH_CN: Texts = Texts {
     cannot_load: |url, reason| format!("无法加载 {url}: {reason}"),
     removed: |title| format!("已删除: {title}"),
     cannot_save_library: |reason| format!("无法保存资料库: {reason}"),
+    cannot_paste: |reason| format!("无法粘贴: {reason}"),
     not_a_feed: "不是 RSS 或 Atom 订阅",
     no_audio: "没有音频节目",
     queued: "排队中",
@@ -522,5 +527,13 @@ mod tests {
             "端末が小さすぎます: 7x123 (80x24 が必要)"
         );
         assert_eq!(message(Language::ZhCn), "终端太小: 7x123 (需要 80x24)");
+    }
+
+    #[test]
+    fn url_paste_fr_6_cannot_paste_has_the_reason() {
+        let message = |language: Language| (language.texts().cannot_paste)("no display");
+        assert_eq!(message(Language::En), "Cannot paste: no display");
+        assert_eq!(message(Language::Ja), "貼り付けできません: no display");
+        assert_eq!(message(Language::ZhCn), "无法粘贴: no display");
     }
 }

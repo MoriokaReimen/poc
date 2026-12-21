@@ -21,6 +21,7 @@ timestretch = { version = "0.17", default-features = false }
 rustix = { version = "1", default-features = false, features = ["process", "std", "stdio"] }
 rubato = { version = "5", default-features = false, features = ["fft_resampler"] }
 realfft = "3.5"
+arboard = { version = "3.7.0", default-features = false }
 
 # Decoding and changing the speed are too slow for debug builds otherwise.
 [profile.dev.package."*"]

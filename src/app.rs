@@ -192,6 +192,13 @@ impl App {
                 self.handle_key(&key)
             }
             TerminalEvent::Mouse(mouse) => self.handle_mouse(mouse),
+            TerminalEvent::Paste(ref text) => {
+                // C-8: the input is hidden on a small terminal, so it takes no text.
+                if !is_too_small(self.size) {
+                    self.paste(text);
+                }
+                Vec::new()
+            }
             _ => Vec::new(),
         };
         ControlFlow::Continue(actions)
@@ -226,6 +233,7 @@ impl App {
             }
             Event::FeedChecked { id, result } => self.feed_checked(id, result),
             Event::SaveFailed(reason) => self.save_failed(&reason),
+            Event::ClipboardRead(result) => self.clipboard_read(result),
             Event::Started(_)
             | Event::DownloadProgress { .. }
             | Event::DownloadFinished { .. }
@@ -265,19 +273,31 @@ impl App {
     }
 
     fn handle_key(&mut self, key: &KeyEvent) -> Vec<Action> {
-        if is_too_small(self.size) || has_command_modifier(key) {
+        if is_too_small(self.size) {
             return Vec::new();
         }
+        // Before the modifier check, which would drop `Ctrl+V` (url-paste FR-4).
+        if self.is_input_open() && is_paste_key(key) {
+            return vec![Action::ReadClipboard { primary: false }];
+        }
+        if has_command_modifier(key) {
+            return Vec::new();
+        }
+        self.handle_plain_key(key.code)
+    }
+
+    /// Handles a key without Ctrl or Alt, in the open dialog or else the main screen.
+    fn handle_plain_key(&mut self, code: KeyCode) -> Vec<Action> {
         match self.dialog {
             Some(Dialog::Help) => {
-                if matches!(key.code, KeyCode::Char('?') | KeyCode::Esc) {
+                if matches!(code, KeyCode::Char('?') | KeyCode::Esc) {
                     self.dialog = None;
                 }
             }
-            Some(Dialog::Input(..)) => return self.handle_input_key(key.code),
-            Some(Dialog::ChooseList { .. }) => return self.handle_choice_key(key.code),
-            Some(_) => return self.handle_confirmation_key(key.code),
-            None => return self.handle_main_key(key.code),
+            Some(Dialog::Input(..)) => return self.handle_input_key(code),
+            Some(Dialog::ChooseList { .. }) => return self.handle_choice_key(code),
+            Some(_) => return self.handle_confirmation_key(code),
+            None => return self.handle_main_key(code),
         }
         Vec::new()
     }
@@ -377,6 +397,31 @@ impl App {
     fn show_error(&mut self, message: impl Fn(&Texts) -> String) -> Vec<Action> {
         self.message = Some((clean(&message(self.texts)), true));
         vec![Action::Log(clean(&message(Language::En.texts())))]
+    }
+
+    /// Adds pasted `text` at the end of the open input, with a space for each line break, tab and
+    /// other control character (url-paste FR-2). Without an open input dialog, it does nothing
+    /// (FR-3). It never submits the input.
+    fn paste(&mut self, text: &str) {
+        if let Some(Dialog::Input(_, input)) = &mut self.dialog {
+            input.extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
+        }
+    }
+
+    /// Whether an input dialog is open, the only dialog that takes pasted text.
+    fn is_input_open(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::Input(..)))
+    }
+
+    /// Applies the text read from the clipboard, or shows why it cannot be read (url-paste FR-6).
+    fn clipboard_read(&mut self, result: Result<String, String>) -> Vec<Action> {
+        match result {
+            Ok(text) => {
+                self.paste(&text);
+                Vec::new()
+            }
+            Err(reason) => self.show_error(|texts| (texts.cannot_paste)(&reason)),
+        }
     }
 
     /// Draws the whole screen, or only the size message when the terminal is too small.
@@ -588,6 +633,15 @@ fn is_too_small(size: Size) -> bool {
     size.width < MIN_SIZE.width || size.height < MIN_SIZE.height
 }
 
+/// Whether `key` is `Ctrl+V` or `Shift+Insert`, which paste the clipboard (url-paste FR-4).
+fn is_paste_key(key: &KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Char('v') => key.modifiers == KeyModifiers::CONTROL,
+        KeyCode::Insert => key.modifiers == KeyModifiers::SHIFT,
+        _ => false,
+    }
+}
+
 /// Whether Ctrl or Alt is held, which makes `key` a different key from the plain one.
 fn has_command_modifier(key: &KeyEvent) -> bool {
     key.modifiers
@@ -739,6 +793,79 @@ mod tests {
             rows(&mut tall, 79, 60)[0],
             "Terminal too small: 79x60 (need 80x24)"
         );
+    }
+
+    /// The app with the `Add podcast` input open, holding `input`.
+    fn with_input(input: &str) -> App {
+        let mut app = App::new(Size::new(80, 24), dark(), Library::default());
+        app.dialog = Some(Dialog::Input(Input::Podcast, input.to_owned()));
+        app
+    }
+
+    /// The text that the open input holds, or `None` without an input dialog.
+    fn input(app: &App) -> Option<&str> {
+        match &app.dialog {
+            Some(Dialog::Input(_, input)) => Some(input),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn url_paste_fr_2_text_is_added_at_the_end() {
+        let mut app = with_input("ab");
+        app.paste("cd");
+        assert_eq!(input(&app), Some("abcd"));
+    }
+
+    #[test]
+    fn url_paste_fr_2_empty_text_changes_nothing() {
+        let mut app = with_input("ab");
+        app.paste("");
+        assert_eq!(input(&app), Some("ab"));
+    }
+
+    #[test]
+    fn url_paste_fr_2_only_whitespace_is_kept_as_spaces() {
+        let mut app = with_input("ab");
+        app.paste("  \t\n");
+        assert_eq!(input(&app), Some("ab    "));
+    }
+
+    /// The stored input holds the spaces, not only the drawn one (C-26 cleans only the screen).
+    #[test]
+    fn url_paste_fr_2_crlf_and_tab_become_spaces() {
+        let mut app = with_input("ab");
+        app.paste("c\r\nd\te");
+        assert_eq!(input(&app), Some("abc  d e"));
+    }
+
+    #[test]
+    fn url_paste_fr_2_trailing_line_break_becomes_a_space() {
+        let mut app = with_input("");
+        app.paste("https://a.example/rss\n");
+        assert_eq!(input(&app), Some("https://a.example/rss "));
+    }
+
+    #[test]
+    fn url_paste_fr_2_other_control_characters_become_spaces() {
+        let mut app = with_input("");
+        app.paste("a\x1b[31mb\x7f");
+        assert_eq!(input(&app), Some("a [31mb "));
+    }
+
+    #[test]
+    fn url_paste_fr_3_without_a_dialog_nothing_changes() {
+        let mut app = App::new(Size::new(80, 24), dark(), Library::default());
+        app.paste("a");
+        assert!(app.dialog.is_none());
+    }
+
+    #[test]
+    fn url_paste_fr_3_confirmation_dialog_is_kept() {
+        let mut app = App::new(Size::new(80, 24), dark(), Library::default());
+        app.dialog = Some(Dialog::RemovePodcast);
+        app.paste("y");
+        assert!(matches!(app.dialog, Some(Dialog::RemovePodcast)));
     }
 
     /// C-11: a full-width character that does not fit is left out, not cut in half.
