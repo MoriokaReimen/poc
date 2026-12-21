@@ -20,8 +20,8 @@ use common::{
 };
 use poc::{
     Action, App, AudioOutput, AudioPlayer, AudioSource, CHANNELS, Config, DownloadError,
-    DownloadedFile, Event, ItemState, Library, PlayError, PlaybackCommand, SAMPLE_RATE, Samples,
-    Screen, Signal, run,
+    DownloadedFile, Event, ItemState, Library, PlayError, PlaybackCommand, PlaybackEvent,
+    SAMPLE_RATE, Samples, Screen, Signal, run,
 };
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Size;
@@ -165,21 +165,21 @@ fn playing(position: u64) -> (Poc, u64) {
 
 /// The position of a playback of 45:00 after `seeks` seeks.
 fn at(id: u64, seeks: u64, position: u64) -> Event {
-    Event::PlaybackProgress {
+    Event::Playback(PlaybackEvent::Progress {
         id,
         seeks,
         position,
         length: LENGTH,
-    }
+    })
 }
 
 fn ended(id: u64) -> Event {
     let time = TIME.parse().unwrap();
-    Event::PlaybackEnded { id, time }
+    Event::Playback(PlaybackEvent::Ended { id, time })
 }
 
 fn failed(id: u64, error: PlayError) -> Event {
-    Event::PlaybackFailed { id, error }
+    Event::Playback(PlaybackEvent::Failed { id, error })
 }
 
 fn downloaded(id: u64, name: &str) -> Event {
@@ -816,12 +816,12 @@ fn fr_15_other_files_and_podcasts_do_not_stop_it() {
 fn ac_12_long_and_unknown_lengths() {
     let (mut poc, id) = playing(0);
     let mut row = |position, length| {
-        poc.send(Event::PlaybackProgress {
+        poc.send(Event::Playback(PlaybackEvent::Progress {
             id,
             seeks: 0,
             position,
             length,
-        });
+        }));
         poc.tui.row(22)
     };
     let texts = right(19, "1:00:00 / 1:02:05", "1.0x", "Vol 100%");
@@ -1373,7 +1373,9 @@ impl Rig {
         };
         let (sender, events) = channel();
         Self {
-            player: AudioPlayer::new(dir.0.clone(), Box::new(output), sender),
+            player: AudioPlayer::new(dir.0.clone(), Box::new(output), move |event| {
+                let _ = sender.send(Ok(Event::Playback(event)));
+            }),
             device,
             events,
             dir,
@@ -1405,7 +1407,8 @@ impl Rig {
     /// The events since the last call, without the sound levels of charts FR-4.
     fn events(&self) -> Vec<Event> {
         let events = self.events.try_iter().map(Result::unwrap);
-        let events = events.filter(|event| !matches!(event, Event::SoundLevels { .. }));
+        let events = events
+            .filter(|event| !matches!(event, Event::Playback(PlaybackEvent::SoundLevels { .. })));
         events.collect()
     }
 
@@ -1417,12 +1420,12 @@ impl Rig {
     fn assert_position(&self, expected_id: u64, expected_seeks: u64, position: f64, speed: u8) {
         let mut last = None;
         for event in self.events() {
-            let Event::PlaybackProgress {
+            let Event::Playback(PlaybackEvent::Progress {
                 id,
                 seeks,
                 position,
                 length,
-            } = event
+            }) = event
             else {
                 panic!("{event:?}");
             };
@@ -1443,12 +1446,12 @@ impl Rig {
 #[track_caller]
 fn assert_ended(events: &[Event], expected: u64) {
     assert!(
-        matches!(events.last(), Some(Event::PlaybackEnded { id, .. }) if *id == expected),
+        matches!(events.last(), Some(Event::Playback(PlaybackEvent::Ended { id, .. })) if *id == expected),
         "{events:?}"
     );
     let ends = events
         .iter()
-        .filter(|event| matches!(event, Event::PlaybackEnded { .. }));
+        .filter(|event| matches!(event, Event::Playback(PlaybackEvent::Ended { .. })));
     assert_eq!(ends.count(), 1);
 }
 
@@ -1582,7 +1585,12 @@ fn fr_1_next_file_replaces_the_first_and_stop_unloads_it() {
     rig.play(2, "tone.wav", 0, 10, 100);
     rig.listen(5.0);
     let events = rig.events();
-    let of_first = |event: &Event| matches!(event, Event::PlaybackProgress { id: 1, .. });
+    let of_first = |event: &Event| {
+        matches!(
+            event,
+            Event::Playback(PlaybackEvent::Progress { id: 1, .. })
+        )
+    };
     assert!(!events.iter().any(of_first), "{events:?}");
     assert_ended(&events, 2);
 
@@ -1601,7 +1609,7 @@ fn failure(rig: &Rig, expected_id: u64) -> PlayError {
     let mut events = rig.events();
     assert_eq!(events.len(), 1, "{events:?}");
     match events.remove(0) {
-        Event::PlaybackFailed { id, error } if id == expected_id => error,
+        Event::Playback(PlaybackEvent::Failed { id, error }) if id == expected_id => error,
         event => panic!("{event:?}"),
     }
 }

@@ -31,13 +31,13 @@ use widgets::clean;
 
 pub use app::App;
 pub use audio::{
-    AudioOutput, AudioPlayer, AudioSource, CHANNELS, PlayError, PlaybackCommand, SAMPLE_RATE,
-    Samples,
+    AudioOutput, AudioPlayer, AudioSource, CHANNELS, PlayError, PlaybackCommand, PlaybackEvent,
+    SAMPLE_RATE, Samples,
 };
 pub use config::{
     AutoDeleteConfig, Config, ConfigError, DownloadConfig, Language, Theme, UpdateConfig,
 };
-pub use download::{DownloadError, DownloadedFile, download};
+pub use download::{DownloadError, DownloadedFile, YtDlpError, download};
 pub use feed::{LoadError, load_feed, parse_feed};
 pub use files::{
     DataLock, Paths, app_directory, append_log, load_library, lock_data, prepare_log,
@@ -47,7 +47,7 @@ pub use library::{Episode, ItemKey, ItemState, Library, List, PlayerSettings, Po
 pub use panics::is_panic_contained;
 pub use worker::{Action, BackgroundWorker, Worker};
 pub use youtube::TrackSource;
-pub use ytdlp::{YtDlp, YtDlpError, YtDlpVersionError, stop_every_yt_dlp};
+pub use ytdlp::{YtDlp, YtDlpVersionError, stop_every_yt_dlp};
 
 /// What the run loop waits for.
 #[derive(Debug)]
@@ -127,46 +127,8 @@ pub enum Event {
         /// The reason of the system when the file is still there.
         result: Result<(), String>,
     },
-    /// The file of a [`PlaybackCommand::Play`] is loaded, and playing has reached this position.
-    PlaybackProgress {
-        /// The ID of the command.
-        id: u64,
-        /// How many [`PlaybackCommand::Seek`]s of this playback were done before. With fewer than
-        /// the app has asked for, the position is out of date.
-        seeks: u64,
-        /// The position in the file in seconds, rounded down.
-        position: u64,
-        /// The length of the file in seconds, rounded down, or `None` when it is unknown.
-        length: Option<u64>,
-    },
-    /// A playback has reached the end of its file.
-    PlaybackEnded {
-        /// The ID of the command.
-        id: u64,
-        /// When it ended.
-        time: DateTime<Utc>,
-    },
-    /// How loud each frequency band of the sound of a [`PlaybackCommand::Play`] is right now, after
-    /// the speed change and before the volume (charts FR-2). Sent at least 10 times per second of
-    /// played sound.
-    SoundLevels {
-        /// The ID of the command.
-        id: u64,
-        /// The level of each of the 16 bands in dB, the lowest band first. The bands are spaced
-        /// evenly on a logarithmic scale from 60 Hz to 16,000 Hz; 0 dB is the loudest possible
-        /// sample, and a band without sound is below -60 dB.
-        levels: [f32; 16],
-        /// The last 1024 samples of the sound, the mean of both channels, the newest last, from
-        /// -1.0 to 1.0 (player-wave FR-6).
-        wave: Vec<f32>,
-    },
-    /// A file cannot be played, or not any further.
-    PlaybackFailed {
-        /// The ID of the command.
-        id: u64,
-        /// The reason.
-        error: PlayError,
-    },
+    /// The audio player reports this about a [`PlaybackCommand::Play`].
+    Playback(PlaybackEvent),
     /// [`Action::ReadClipboard`] has ended: the text of the clipboard or primary selection, or the
     /// reason why it cannot be read (url-paste FR-5, FR-6).
     ClipboardRead(Result<String, String>),
@@ -437,11 +399,11 @@ mod tests {
         };
         let mut events = [
             Event::Tick(Duration::from_secs(1)),
-            Event::SoundLevels {
+            Event::Playback(PlaybackEvent::SoundLevels {
                 id: 0,
                 levels: [0.0; 16],
                 wave: vec![0.0; 1024],
-            },
+            }),
             Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
         ]
         .into_iter();

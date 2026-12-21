@@ -7,8 +7,8 @@ use common::{
     track_row,
 };
 use poc::{
-    Action, Config, DownloadError, Event, ItemState, Library, PlaybackCommand, Podcast, Theme,
-    Track,
+    Action, Config, DownloadError, Event, ItemState, Library, PlaybackCommand, PlaybackEvent,
+    Podcast, Theme, Track,
 };
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
@@ -604,12 +604,12 @@ fn fr_5_played_part_of_the_bar_is_magenta() {
             _ => None,
         })
         .unwrap_or_else(|| panic!("no `Play`: {actions:?}"));
-    tui.send(Event::PlaybackProgress {
+    tui.send(Event::Playback(PlaybackEvent::Progress {
         id,
         seeks: 0,
         position: 754,
         length: Some(2700),
-    });
+    }));
     let buffer = tui.buffer();
     let played: Vec<u16> = (1..=80)
         .filter(|&column| cell(buffer, column, 22).symbol() == "━")

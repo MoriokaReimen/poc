@@ -16,7 +16,7 @@ use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 
 use crate::download::{check, part_name};
 use crate::youtube::{is_id, parse_tracks};
-use crate::{DownloadError, DownloadedFile, Track, TrackSource};
+use crate::{DownloadError, DownloadedFile, Track, TrackSource, YtDlpError};
 
 /// Stereo AAC in an M4A file, which POC can play without a conversion.
 const FORMAT: &str = "ba[ext=m4a][acodec^=mp4a.40.2][audio_channels<=2]";
@@ -494,20 +494,6 @@ pub fn stop_every_yt_dlp() {
     for group in running().iter() {
         let _ = kill_process_group(*group, Signal::TERM);
     }
-}
-
-/// Why `yt-dlp` has given no result.
-#[derive(Clone, Debug, PartialEq)]
-pub enum YtDlpError {
-    /// There is no such program.
-    NotInstalled,
-    /// It ended with this exit code and without a message. After a signal, it is 128 plus the
-    /// number of the signal.
-    Exited(i32),
-    /// It was stopped because it took longer than a limit of [`YtDlp`].
-    TimedOut,
-    /// The message of `yt-dlp` or of the system. It may hold control characters.
-    Other(String),
 }
 
 /// Returns why `yt-dlp` failed, from what it wrote to stderr and its exit code.

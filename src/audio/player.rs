@@ -1,29 +1,31 @@
 //! Playing files on an output, as the app wants it.
 
-use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
 
 use super::meter::Meter;
-use super::{AudioOutput, AudioSource, Frame, PlayError, PlaybackCommand, SAMPLE_RATE, lock};
-use crate::Event;
+use super::{
+    AudioOutput, AudioSource, Frame, PlayError, PlaybackCommand, PlaybackEvent, SAMPLE_RATE, lock,
+};
 
 /// How much the volume changes per frame at most: from silence to all in 10 ms. A sudden change
 /// would click.
 const FADE: f32 = 100.0 / SAMPLE_RATE as f32;
 
+/// Gets the events of the player, also on the thread of the output.
+type Report = Arc<dyn Fn(PlaybackEvent) + Send + Sync>;
+
 /// Plays one file at a time on an [`AudioOutput`].
 ///
 /// It measures time by the samples that the output takes, never by a clock, and sends
-/// [`Event::PlaybackProgress`] at least once per second of sound.
+/// [`PlaybackEvent::Progress`] at least once per second of sound.
 pub struct AudioPlayer {
     media_dir: PathBuf,
     output: Box<dyn AudioOutput>,
-    events: Sender<io::Result<Event>>,
+    report: Report,
     playback: Option<Arc<Mutex<Playback>>>,
     /// Whether the last [`AudioPlayer::check_output`] found that the file has ended.
     ending: bool,
@@ -32,16 +34,17 @@ pub struct AudioPlayer {
 impl AudioPlayer {
     /// Creates a player without a loaded file. It does not use `output` before the first file.
     ///
-    /// `media_dir` is the directory of the files, and `events` gets the results.
+    /// `media_dir` is the directory of the files, and `report` gets the events. It is also called
+    /// on the thread of the output, so it must not block.
     pub fn new(
         media_dir: PathBuf,
         output: Box<dyn AudioOutput>,
-        events: Sender<io::Result<Event>>,
+        report: impl Fn(PlaybackEvent) + Send + Sync + 'static,
     ) -> Self {
         Self {
             media_dir,
             output,
-            events,
+            report: Arc::new(report),
             playback: None,
             ending: false,
         }
@@ -121,7 +124,7 @@ impl AudioPlayer {
             unreported_frames: 0,
             ended: false,
             meter: Meter::new(),
-            events: self.events.clone(),
+            report: self.report.clone(),
         }));
         self.playback = Some(playback.clone());
         let mut right = None;
@@ -145,7 +148,7 @@ impl AudioPlayer {
 
     fn fail(&mut self, id: u64, error: PlayError) {
         self.unload();
-        let _ = self.events.send(Ok(Event::PlaybackFailed { id, error }));
+        (self.report)(PlaybackEvent::Failed { id, error });
     }
 }
 
@@ -165,7 +168,7 @@ struct Playback {
     ended: bool,
     /// Analyzes the sound after the speed change and before the volume (charts FR-2).
     meter: Meter,
-    events: Sender<io::Result<Event>>,
+    report: Report,
 }
 
 impl Playback {
@@ -209,11 +212,11 @@ impl Playback {
         let (left, right) = frame?;
         if let Some(levels) = self.meter.push((left + right) / 2.0) {
             let id = self.id;
-            let _ = self.events.send(Ok(Event::SoundLevels {
+            (self.report)(PlaybackEvent::SoundLevels {
                 id,
                 levels,
                 wave: self.meter.wave(),
-            }));
+            });
         }
         Some([left * self.gain, right * self.gain])
     }
@@ -226,12 +229,12 @@ impl Playback {
         }
         self.reported = Some(position);
         self.unreported_frames = 0;
-        let _ = self.events.send(Ok(Event::PlaybackProgress {
+        (self.report)(PlaybackEvent::Progress {
             id: self.id,
             seeks: self.seeks,
             position,
             length: self.source.length().map(|length| length.as_secs()),
-        }));
+        });
     }
 
     fn report_end(&mut self) {
@@ -240,12 +243,12 @@ impl Playback {
             let id = self.id;
             let event = if self.source.failed() {
                 let error = PlayError::UnsupportedFormat;
-                Event::PlaybackFailed { id, error }
+                PlaybackEvent::Failed { id, error }
             } else {
                 let time = Utc::now();
-                Event::PlaybackEnded { id, time }
+                PlaybackEvent::Ended { id, time }
             };
-            let _ = self.events.send(Ok(event));
+            (self.report)(event);
         }
     }
 }
@@ -284,12 +287,14 @@ mod tests {
     }
 
     /// A player that has started to play 2 seconds of sound as playback 1.
-    fn playing() -> (AudioPlayer, Arc<Mutex<Device>>, Receiver<io::Result<Event>>) {
+    fn playing() -> (AudioPlayer, Arc<Mutex<Device>>, Receiver<PlaybackEvent>) {
         let device = Arc::new(Mutex::new(Device::default()));
         let (sender, events) = channel();
         let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/audio");
         let output = Box::new(FakeOutput(device.clone()));
-        let mut player = AudioPlayer::new(media, output, sender);
+        let mut player = AudioPlayer::new(media, output, move |event| {
+            let _ = sender.send(event);
+        });
         player.handle(PlaybackCommand::Play {
             id: 1,
             file: "tone.mp3".to_owned(),
@@ -310,10 +315,10 @@ mod tests {
         player.check_output();
         player.check_output();
 
-        let mut events = events.try_iter().map(Result::unwrap);
+        let mut events = events.try_iter();
         assert!(matches!(
             events.next(),
-            Some(Event::PlaybackFailed {
+            Some(PlaybackEvent::Failed {
                 id: 1,
                 error: PlayError::DeviceStopped
             })

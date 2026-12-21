@@ -9,7 +9,7 @@ use common::{
 };
 use poc::{
     Action, Config, DownloadedFile, Event, ItemKey, ItemState, Library, List, PlaybackCommand,
-    Podcast, Track,
+    PlaybackEvent, Podcast, Track,
 };
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 use ratatui::style::Modifier;
@@ -911,12 +911,12 @@ fn playing(length: Option<u64>) -> Tui {
     let [Action::Playback(PlaybackCommand::Play { id, .. })] = actions[..] else {
         panic!("not one `Play`: {actions:?}");
     };
-    tui.send(Event::PlaybackProgress {
+    tui.send(Event::Playback(PlaybackEvent::Progress {
         id,
         seeks: 0,
         position: 0,
         length,
-    });
+    }));
     tui
 }
 

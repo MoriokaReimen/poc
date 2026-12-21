@@ -179,7 +179,10 @@ impl BackgroundWorker {
         }
         let (player, commands) = channel();
         let output = Box::new(DeviceOutput::default());
-        let audio = AudioPlayer::new(data_dir.join(MEDIA), output, events.clone());
+        let player_events = events.clone();
+        let audio = AudioPlayer::new(data_dir.join(MEDIA), output, move |event| {
+            let _ = player_events.send(Ok(Event::Playback(event)));
+        });
         thread::spawn(move || play(audio, &commands));
         let (clipboard, reads) = channel();
         let clipboard_events = events.clone();

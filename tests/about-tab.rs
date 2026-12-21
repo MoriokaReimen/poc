@@ -18,7 +18,8 @@ use common::{
 };
 use poc::{
     Action, BackgroundWorker, Config, Event, ItemState, Library, List, Paths, PlaybackCommand,
-    PlayerSettings, Track, Worker, YtDlp, YtDlpVersionError, load_library, save_library,
+    PlaybackEvent, PlayerSettings, Track, Worker, YtDlp, YtDlpVersionError, load_library,
+    save_library,
 };
 use ratatui::crossterm::event::KeyCode;
 
@@ -159,12 +160,12 @@ fn run_clock(tui: &mut Tui, start: NaiveDateTime, from: Duration, to: Duration) 
 /// (audio-playback FR-10).
 #[track_caller]
 fn quit_and_save(mut tui: Tui, id: u64, position: u64) -> Library {
-    let mut actions = tui.send(Event::PlaybackProgress {
+    let mut actions = tui.send(Event::Playback(PlaybackEvent::Progress {
         id,
         seeks: 0,
         position,
         length: Some(2_700),
-    });
+    }));
     let ControlFlow::Break(last) = tui.app.handle_event(key('q')) else {
         panic!("`q` did not quit");
     };

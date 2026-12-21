@@ -262,7 +262,8 @@ impl App {
         match event {
             Event::LocalTime(now) => self.set_local_time(now),
             Event::YtDlpVersion(result) => self.about.version = Some(result),
-            event => return self.handle_playback_event(event),
+            Event::Playback(event) => return self.handle_playback_event(event),
+            _ => {}
         }
         Vec::new()
     }
@@ -665,7 +666,7 @@ mod tests {
     use ratatui::crossterm::event::KeyEventKind;
 
     use super::*;
-    use crate::{Episode, ItemState, Podcast};
+    use crate::{Episode, ItemState, PlaybackEvent, Podcast};
 
     /// The rows of the screen that `app` draws, without spaces at the end.
     fn rows(app: &mut App, width: u16, height: u16) -> Vec<String> {
@@ -859,12 +860,12 @@ mod tests {
         let mut app = with_episodes();
         actions(&mut app, key(KeyCode::Enter));
         actions(&mut app, key(KeyCode::Enter));
-        let progress = Event::PlaybackProgress {
+        let progress = Event::Playback(PlaybackEvent::Progress {
             id: 0,
             seeks: 0,
             position: 5,
             length: None,
-        };
+        });
         assert_eq!(actions(&mut app, progress), []);
         actions(&mut app, key(KeyCode::Down));
 
