@@ -43,15 +43,7 @@ impl App {
             (KeyCode::Enter, Some(_)) => {
                 self.ui.items = Some(ListState::default().with_selected(Some(0)));
             }
-            _ => {
-                let page = self.ui.page(&self.core);
-                move_selection(
-                    &mut self.ui.lists,
-                    self.core.library().lists.len(),
-                    page,
-                    code,
-                );
-            }
+            _ => self.ui.move_selection(&self.core, code),
         }
         Vec::new()
     }
@@ -77,16 +69,7 @@ impl App {
             KeyCode::Char('x') => self.ui.dialog = Some(Dialog::RemoveItem),
             KeyCode::Char('J') => self.move_item(1),
             KeyCode::Char('K') => self.move_item(-1),
-            _ => {
-                let count = self
-                    .ui
-                    .selected_list(&self.core)
-                    .map_or(0, |list| list.items.len());
-                let page = self.ui.page(&self.core);
-                if let Some(items) = &mut self.ui.items {
-                    move_selection(items, count, page, code);
-                }
-            }
+            _ => self.ui.move_selection(&self.core, code),
         }
         Vec::new()
     }

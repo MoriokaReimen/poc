@@ -9,9 +9,7 @@ use super::App;
 use super::core::Core;
 use super::ui::{Dialog, Input, Ui};
 use crate::feed::feed_url;
-use crate::widgets::{
-    PANEL_MARGIN, clean, cut, fit_question, list, list_row, move_selection, select_up_to,
-};
+use crate::widgets::{PANEL_MARGIN, clean, cut, fit_question, list, list_row, select_up_to};
 use crate::{Action, ItemKey, Podcast};
 
 impl App {
@@ -20,39 +18,33 @@ impl App {
         if self.ui.episodes.is_some() {
             return self.handle_episodes_key(code);
         }
-        let (count, page) = (self.core.library().podcasts.len(), self.ui.page(&self.core));
+        let has_podcast = !self.core.library().podcasts.is_empty();
         match code {
             KeyCode::Char('a') => {
                 self.ui.dialog = Some(Dialog::Input(Input::Podcast, String::new()))
             }
-            KeyCode::Char('x') if count > 0 => self.ui.dialog = Some(Dialog::RemovePodcast),
-            KeyCode::Enter if count > 0 => {
+            KeyCode::Char('x') if has_podcast => self.ui.dialog = Some(Dialog::RemovePodcast),
+            KeyCode::Enter if has_podcast => {
                 self.ui.episodes = Some(ListState::default().with_selected(Some(0)));
             }
-            _ => move_selection(&mut self.ui.podcasts, count, page, code),
+            _ => self.ui.move_selection(&self.core, code),
         }
         Vec::new()
     }
 
     /// Handles a key while the episode list is open.
     fn handle_episodes_key(&mut self, code: KeyCode) -> Vec<Action> {
-        let count = self
-            .ui
-            .selected_podcast(&self.core)
-            .map_or(0, |p| p.episodes.len());
-        let page = self.ui.page(&self.core);
-        match (&mut self.ui.episodes, code) {
-            (_, KeyCode::Esc) => {
+        match code {
+            KeyCode::Esc => {
                 self.ui.episodes = None;
                 self.core
                     .remove_marks(self.ui.podcasts.selected().unwrap_or(0));
             }
-            (_, KeyCode::Enter | KeyCode::Char('d' | 'p')) => {
+            KeyCode::Enter | KeyCode::Char('d' | 'p') => {
                 let item = self.ui.selected_episode(&self.core);
                 return item.map_or_else(Vec::new, |item| self.handle_item_key(code, item, None));
             }
-            (Some(episodes), _) => move_selection(episodes, count, page, code),
-            (None, _) => {}
+            _ => self.ui.move_selection(&self.core, code),
         }
         Vec::new()
     }

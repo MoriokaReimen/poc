@@ -1,6 +1,7 @@
 //! The screen of the app: what is selected and open, and drawing it.
 
 use ratatui::Frame;
+use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -15,7 +16,8 @@ use super::{help, hints, lists, player};
 use crate::text::Texts;
 use crate::theme::{BANNER, Part};
 use crate::widgets::{
-    DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, fit_question, paint, panel,
+    DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, fit_question, move_selection, paint,
+    panel,
 };
 use crate::{ItemKey, Theme};
 
@@ -302,8 +304,51 @@ impl Ui {
         }
     }
 
+    /// Moves the selection of the list that the content panel shows, if `code` is a key for that.
+    pub(super) fn move_selection(&mut self, core: &Core, code: KeyCode) {
+        let (count, page) = (self.current_count(core), self.page(core));
+        move_selection(self.current_list(), count, page, code);
+    }
+
+    /// The selection of the list that the content panel shows.
+    pub(super) fn current_list(&mut self) -> &mut ListState {
+        match self.tab {
+            Tab::Podcasts => self.episodes.as_mut().unwrap_or(&mut self.podcasts),
+            Tab::Lists => self.items.as_mut().unwrap_or(&mut self.lists),
+            Tab::Tracks => &mut self.tracks,
+            // The About tab has no list, and nothing asks for one there.
+            Tab::Downloads | Tab::About => &mut self.downloads,
+        }
+    }
+
+    /// The number of items of the list that the content panel shows.
+    pub(super) fn current_count(&self, core: &Core) -> usize {
+        match self.tab {
+            Tab::Podcasts => self.podcasts_count(core),
+            Tab::Lists => self.lists_count(core),
+            Tab::Tracks => core.library().tracks.len(),
+            Tab::Downloads | Tab::About => core.listed_downloads().len(),
+        }
+    }
+
+    /// The number of rows of the open episode list, or else of the podcast list.
+    fn podcasts_count(&self, core: &Core) -> usize {
+        match self.episodes {
+            Some(_) => self.selected_podcast(core).map_or(0, |p| p.episodes.len()),
+            None => core.library().podcasts.len(),
+        }
+    }
+
+    /// The number of rows of the open list, or else of the overview of the lists.
+    pub(super) fn lists_count(&self, core: &Core) -> usize {
+        match self.items {
+            Some(_) => self.selected_list(core).map_or(0, |l| l.items.len()),
+            None => core.library().lists.len(),
+        }
+    }
+
     /// The number of list rows that the content panel shows, which a page key moves by.
-    pub(super) fn page(&self, core: &Core) -> usize {
+    fn page(&self, core: &Core) -> usize {
         // The tab bar, the status line, the borders of the content panel, the player panel,
         // and in the Downloads tab the empty row and the two charts below the list (charts FR-5).
         let charts = if self.tab == Tab::Downloads { 3 } else { 0 };

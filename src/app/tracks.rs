@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use super::App;
 use super::core::Core;
 use super::ui::{Dialog, Input, Ui};
-use crate::widgets::{PANEL_MARGIN, clean, list, move_selection, select_up_to, track_row};
+use crate::widgets::{PANEL_MARGIN, clean, list, select_up_to, track_row};
 use crate::{Action, Track, TrackSource};
 
 impl App {
@@ -25,15 +25,7 @@ impl App {
             (KeyCode::Enter | KeyCode::Char('d' | 'p'), Some(item)) => {
                 return self.handle_item_key(code, item, None);
             }
-            _ => {
-                let page = self.ui.page(&self.core);
-                move_selection(
-                    &mut self.ui.tracks,
-                    self.core.library().tracks.len(),
-                    page,
-                    code,
-                );
-            }
+            _ => self.ui.move_selection(&self.core, code),
         }
         Vec::new()
     }

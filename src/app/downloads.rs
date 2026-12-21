@@ -13,7 +13,7 @@ use super::ui::{Dialog, Ui, guided};
 use crate::library::Item;
 use crate::queue::{DownloadState, progress_gauge, progress_text, size_text};
 use crate::theme::icon;
-use crate::widgets::{clean, list_row, move_selection, panel, spread, track_row, width};
+use crate::widgets::{clean, list_row, panel, spread, track_row, width};
 use crate::{Action, ItemKey};
 
 impl App {
@@ -23,9 +23,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('d' | 'p') => self.handle_download_key(code),
             KeyCode::Char('x') => self.remove_selected_download(),
             _ => {
-                let count = self.core.listed_downloads().len();
-                let page = self.ui.page(&self.core);
-                move_selection(&mut self.ui.downloads, count, page, code);
+                self.ui.move_selection(&self.core, code);
                 Vec::new()
             }
         }
