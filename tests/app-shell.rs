@@ -159,6 +159,9 @@ fn ac_3_tab_key_cycles_through_tabs() {
     assert_youtube_music(&tui);
     tui.send(TAB);
     assert_downloads(&tui);
+    // about-tab FR-1: the fifth tab comes after Downloads.
+    tui.send(TAB);
+    assert_eq!(selected_label(&tui), (59, " 5 About ".to_owned()));
     tui.send(TAB);
     assert_podcasts(&tui);
 }

@@ -24,9 +24,10 @@ const BETA: &str = "https://b.example/feed";
 const TIME: &str = "2026-12-20T10:00:00Z";
 const BANNER: &str = "◢ POC ◣";
 /// The tab bar in English, without the space after the last tab.
-const TABS: &str = " 1 Podcasts │ 2 My Lists │ 3 YouTube Music │ 4 Downloads";
+const TABS: &str = " 1 Podcasts │ 2 My Lists │ 3 YouTube Music │ 4 Downloads │ 5 About";
 /// The tab bar in Japanese, without the space after the last tab.
-const TABS_JA: &str = " 1 ポッドキャスト │ 2 マイリスト │ 3 YouTube Music │ 4 ダウンロード";
+const TABS_JA: &str =
+    " 1 ポッドキャスト │ 2 マイリスト │ 3 YouTube Music │ 4 ダウンロード │ 5 情報";
 
 /// The app on an 80x24 screen with `config` as the file content, theme included.
 fn start(config: &str, library: Library) -> Tui {
@@ -175,22 +176,23 @@ fn ac_2_tab_numbers_are_magenta() {
     let mut numbers = Vec::new();
     for column in 1..=72 {
         let cell = cell(buffer, column, 1);
-        if matches!(cell.symbol(), "1" | "2" | "3" | "4") {
+        if matches!(cell.symbol(), "1" | "2" | "3" | "4" | "5") {
             assert_eq!(cell.fg, MAGENTA, "{} at column {column}", cell.symbol());
             numbers.push(cell.symbol().to_owned());
         }
     }
-    assert_eq!(numbers, ["1", "2", "3", "4"]);
+    assert_eq!(numbers, ["1", "2", "3", "4", "5"]);
 }
 
 // AC-3
 
 #[test]
 fn ac_3_japanese_tab_bar_leaves_room_for_the_banner() {
-    assert_eq!(cells(TABS_JA), 67);
+    // about-tab AC-12: with the fifth tab, the Japanese tabs end at column 76, so the banner does
+    // not fit any more (FR-6).
+    assert_eq!(cells(TABS_JA), 76);
     let tui = start("language = \"ja\"", Library::default());
-    assert_eq!(tui.row(1), tab_bar_with_banner(TABS_JA));
-    assert_colored(tui.buffer(), 73, 1, BANNER, MAGENTA);
+    assert_eq!(tui.row(1), TABS_JA);
 }
 
 // AC-4

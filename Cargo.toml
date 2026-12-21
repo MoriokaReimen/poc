@@ -6,7 +6,7 @@ description = "Podcast player for the terminal"
 publish = false
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["now", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "now", "serde"] }
 feed-rs = "3"
 quick-xml = { version = "0.42", features = ["encoding"] }
 ratatui = "0.30"

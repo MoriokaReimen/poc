@@ -60,6 +60,11 @@ impl Player {
         }
     }
 
+    /// Whether an item is loaded and not paused (about-tab FR-10).
+    pub(super) fn is_playing(&self) -> bool {
+        self.loaded.as_ref().is_some_and(|loaded| !loaded.paused)
+    }
+
     /// The item that is playing or paused.
     pub(super) fn loaded_item(&self) -> Option<&ItemKey> {
         self.loaded.as_ref().map(|loaded| &loaded.item)

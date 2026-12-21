@@ -1,6 +1,6 @@
 //! The key hints in the status line (easy-controls FR-1 to FR-4).
 
-use super::{App, DOWNLOADS, LISTS, PODCASTS};
+use super::{ABOUT, App, DOWNLOADS, LISTS, PODCASTS};
 use crate::widgets::width;
 
 /// A key and its description in the help dialog.
@@ -17,6 +17,7 @@ impl App {
             LISTS => self.list_hints(),
             DOWNLOADS if self.listed_downloads().is_empty() => Vec::new(),
             DOWNLOADS => vec![enter, remove],
+            ABOUT => Vec::new(),
             _ if self.library.tracks.is_empty() => vec![add],
             _ => vec![enter, ("d", t.download), ("p", t.add_to_list), add, remove],
         }

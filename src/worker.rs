@@ -192,6 +192,22 @@ impl BackgroundWorker {
         Self { yt_dlp, ..self }
     }
 
+    /// Runs `yt-dlp --version` in the background and answers with one [`Event::YtDlpVersion`]
+    /// (about-tab FR-5). The program calls it once, at startup.
+    ///
+    /// [`Worker::finish`] stops a check that still runs, like a load of titles, so that no
+    /// process is left; then no event may come.
+    pub fn check_yt_dlp(&mut self) {
+        let (events, yt_dlp) = (self.events.clone(), self.yt_dlp.clone());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let is_cancelled = cancelled.clone();
+        let thread = thread::spawn(move || {
+            let result = yt_dlp.version(&is_cancelled);
+            let _ = events.send(Ok(Event::YtDlpVersion(result)));
+        });
+        self.loads.push((cancelled, thread));
+    }
+
     /// Returns why the last save failed, or `None` when the library on the disk is up to date.
     ///
     /// Only known after [`Worker::finish`]; before that, it returns `None`.

@@ -52,6 +52,9 @@ pub struct YtDlp {
     /// How many bytes of output loading titles may give. More is the failure `too much output`, so
     /// that the memory stays bounded. It is no limit for the whole output of a download.
     pub max_output: usize,
+    /// How long `yt-dlp --version` may take before its version counts as unknown (about-tab
+    /// FR-5). The default is 20 s.
+    pub version_timeout: Duration,
 }
 
 impl Default for YtDlp {
@@ -62,6 +65,7 @@ impl Default for YtDlp {
             first_output: Duration::from_secs(3 * 60),
             silence: Duration::from_secs(30),
             max_output: 64_000_000,
+            version_timeout: Duration::from_secs(20),
         }
     }
 }
@@ -154,6 +158,29 @@ impl YtDlp {
             silence,
             on_output,
         )?)
+    }
+
+    /// Runs exactly `yt-dlp --version` and returns the first line of its output (about-tab FR-5).
+    /// Blocks until that is done.
+    ///
+    /// # Errors
+    /// [`YtDlpVersionError::NotFound`] when the program cannot be started, and
+    /// [`YtDlpVersionError::Unknown`] when it fails, takes longer than
+    /// [`YtDlp::version_timeout`], writes no version, or `cancelled` is set.
+    pub(crate) fn version(&self, cancelled: &AtomicBool) -> Result<String, YtDlpVersionError> {
+        let mut command = Command::new(&self.program);
+        command.arg("--version");
+        let process = Process::start(&mut command).map_err(|_| YtDlpVersionError::NotFound)?;
+        let mut output = Vec::new();
+        let on_output = |chunk: &[u8]| {
+            // Only the first line is needed, so the memory stays bounded.
+            let free = MAX_LINE.saturating_sub(output.len());
+            output.extend_from_slice(&chunk[..chunk.len().min(free)]);
+            Ok(())
+        };
+        run_started(process, cancelled, self.version_timeout, None, on_output)
+            .map_err(|_| YtDlpVersionError::Unknown)?;
+        version_line(&String::from_utf8_lossy(&output)).ok_or(YtDlpVersionError::Unknown)
     }
 
     /// The program with the arguments that every call needs.
@@ -250,6 +277,23 @@ fn last_error(stderr: impl Read) -> String {
     error
 }
 
+/// Why `yt-dlp --version` has given no version (about-tab FR-5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum YtDlpVersionError {
+    /// The program cannot be started, for any reason.
+    NotFound,
+    /// It ended with an exit code other than 0, took longer than [`YtDlp::version_timeout`], or
+    /// wrote no version.
+    Unknown,
+}
+
+/// Returns the version in `output`, the stdout of `yt-dlp --version`: its first line without the
+/// white space around it, or `None` when that is empty.
+pub(crate) fn version_line(output: &str) -> Option<String> {
+    let line = output.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
 /// Runs `command`, a `yt-dlp`, until it ends, and calls `on_output` with each piece of its stdout.
 ///
 /// `first` is how long it may take until the first output, and `silence` how long it may have none
@@ -264,9 +308,25 @@ fn run(
     cancelled: &AtomicBool,
     first: Duration,
     silence: Option<Duration>,
+    on_output: impl FnMut(&[u8]) -> Result<(), YtDlpError>,
+) -> Result<(), YtDlpError> {
+    run_started(
+        Process::start(command)?,
+        cancelled,
+        first,
+        silence,
+        on_output,
+    )
+}
+
+/// The part of [`run`] after the start of `process`.
+fn run_started(
+    mut process: Process,
+    cancelled: &AtomicBool,
+    first: Duration,
+    silence: Option<Duration>,
     mut on_output: impl FnMut(&[u8]) -> Result<(), YtDlpError>,
 ) -> Result<(), YtDlpError> {
-    let mut process = Process::start(command)?;
     let status = process.wait(cancelled, first, silence, &mut on_output);
     // Other processes may still have the output open. Without them it ends, and what is left in it
     // can be read to the end.
@@ -493,6 +553,44 @@ mod tests {
     #[test]
     fn fr_9_program_comes_from_path() {
         assert_eq!(YtDlp::default().program, "yt-dlp");
+    }
+
+    #[test]
+    fn about_tab_fr_5_version_check_waits_20_seconds() {
+        assert_eq!(YtDlp::default().version_timeout, Duration::from_secs(20));
+    }
+
+    #[test]
+    fn about_tab_fr_5_version_is_the_first_line() {
+        assert_eq!(version_line("2026.12.12\n"), Some("2026.12.12".to_owned()));
+        assert_eq!(
+            version_line("2026.12.12\nsecond\n"),
+            Some("2026.12.12".to_owned())
+        );
+        // No trailing newline.
+        assert_eq!(version_line("2026.12.12"), Some("2026.12.12".to_owned()));
+        // CRLF line endings.
+        assert_eq!(
+            version_line("2026.12.12\r\nsecond\r\n"),
+            Some("2026.12.12".to_owned())
+        );
+        assert_eq!(
+            version_line("  2026.12.12 \t\n"),
+            Some("2026.12.12".to_owned())
+        );
+    }
+
+    #[test]
+    fn about_tab_fr_5_no_version_without_text() {
+        for output in ["", "\n", "  \t ", "\r\n", " \nsecond\n"] {
+            assert_eq!(version_line(output), None, "{output:?}");
+        }
+    }
+
+    /// C-26: control characters are cleaned when the version is shown, not here.
+    #[test]
+    fn about_tab_fr_5_control_characters_are_kept() {
+        assert_eq!(version_line("1\x1b[31m2\n"), Some("1\x1b[31m2".to_owned()));
     }
 
     #[test]

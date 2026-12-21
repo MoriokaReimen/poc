@@ -1,5 +1,6 @@
 //! State, key handling and drawing of the app.
 
+mod about;
 mod charts;
 mod deletions;
 mod downloads;
@@ -22,6 +23,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListState, Paragraph, Tabs};
 
+use self::about::About;
 use self::charts::SpeedHistory;
 use self::deletions::Deletions;
 use self::mouse::Hits;
@@ -33,11 +35,11 @@ use crate::theme::{BANNER, Part};
 use crate::widgets::{
     DIALOG_SIZE, PANEL_MARGIN, clean, cut, draw_dialog, end, fit_question, paint, panel,
 };
-use crate::{Action, Config, Event, ItemKey, Language, Library, Theme};
+use crate::{Action, Config, Event, ItemKey, Language, Library, Paths, Theme};
 
 const MIN_SIZE: Size = Size::new(80, 24);
 
-const TAB_COUNT: usize = 4;
+const TAB_COUNT: usize = 5;
 /// The index of the Podcasts tab.
 const PODCASTS: usize = 0;
 /// The index of the My Lists tab.
@@ -46,6 +48,8 @@ const LISTS: usize = 1;
 const TRACKS: usize = 2;
 /// The index of the Downloads tab.
 const DOWNLOADS: usize = 3;
+/// The index of the About tab.
+const ABOUT: usize = 4;
 
 /// The state of the app: the library, what is selected and open, and the terminal size.
 pub struct App {
@@ -72,6 +76,7 @@ pub struct App {
     deletions: Deletions,
     /// The bytes that the downloads received in the last seconds.
     speeds: SpeedHistory,
+    about: About,
     /// The size that was last drawn or reported by a resize.
     size: Size,
     /// Where the mouse hits what, as it was last drawn.
@@ -141,12 +146,21 @@ impl App {
             updates: Updates::new(config.update),
             deletions: Deletions::new(config.auto_delete),
             speeds: SpeedHistory::new(),
+            about: About::default(),
             size,
             hits: Hits::default(),
             theme: config.theme,
             texts: config.language.texts(),
             library,
         }
+    }
+
+    /// Uses `paths` as the file locations that the About tab shows (about-tab FR-4). Without it,
+    /// they are empty.
+    #[must_use]
+    pub fn with_paths(mut self, paths: Paths) -> Self {
+        self.about.paths = paths;
+        self
     }
 
     /// Applies `event`, such as a key press or the result of background work, to the state.
@@ -207,6 +221,7 @@ impl App {
             Event::TracksLoaded { url, result } => self.tracks_loaded(&url, result),
             Event::Tick(time) => {
                 self.speeds.tick(time);
+                self.count_listening(time);
                 self.tick(time)
             }
             Event::FeedChecked { id, result } => self.feed_checked(id, result),
@@ -215,8 +230,17 @@ impl App {
             | Event::DownloadProgress { .. }
             | Event::DownloadFinished { .. }
             | Event::FileDeleted { .. } => self.handle_file_event(event),
-            event => self.handle_playback_event(event),
+            event => self.handle_other_event(event),
         }
+    }
+
+    fn handle_other_event(&mut self, event: Event) -> Vec<Action> {
+        match event {
+            Event::LocalTime(now) => self.set_local_time(now),
+            Event::YtDlpVersion(result) => self.about.version = Some(result),
+            event => return self.handle_playback_event(event),
+        }
+        Vec::new()
     }
 
     /// Whether a tick at `time`, the time since the start of the program, would change the screen:
@@ -310,7 +334,7 @@ impl App {
             KeyCode::Tab => self.tab = (self.tab + 1) % TAB_COUNT,
             KeyCode::BackTab => self.tab = (self.tab + TAB_COUNT - 1) % TAB_COUNT,
             KeyCode::Char('r') => return self.start_check(true),
-            KeyCode::Char(digit @ '1'..='4') => self.tab = usize::from(digit as u8 - b'1'),
+            KeyCode::Char(digit @ '1'..='5') => self.tab = usize::from(digit as u8 - b'1'),
             _ => return self.handle_tab_key(code),
         }
         Vec::new()
@@ -322,7 +346,8 @@ impl App {
             PODCASTS => self.handle_podcasts_key(code),
             LISTS => self.handle_lists_key(code),
             TRACKS => self.handle_tracks_key(code),
-            _ => self.handle_downloads_key(code),
+            DOWNLOADS => self.handle_downloads_key(code),
+            _ => Vec::new(),
         }
     }
 
@@ -436,6 +461,11 @@ impl App {
     }
 
     fn draw_content(&mut self, frame: &mut Frame, area: Rect) {
+        if self.tab == ABOUT {
+            // No list, so clicks find nothing (FR-2).
+            self.draw_about(frame, area);
+            return;
+        }
         // The rows of an empty view hold no item, so clicks on them find none.
         self.hits.list = panel("", self.theme).inner(area);
         if self.tab == PODCASTS && !self.library.podcasts.is_empty() {
@@ -514,13 +544,15 @@ impl App {
 }
 
 /// The title of each tab, its text while it is empty and what to do first then, in the order of
-/// the keys `1` to `4`.
+/// the keys `1` to `5`.
 fn tabs(texts: &Texts) -> [(&'static str, &'static str, &'static str); TAB_COUNT] {
     [
         (texts.podcasts, texts.no_podcasts, texts.podcasts_guide),
         (texts.my_lists, texts.no_lists, texts.lists_guide),
         (texts.youtube_music, texts.no_tracks, texts.tracks_guide),
         (texts.downloads, texts.no_downloads, texts.downloads_guide),
+        // The About tab is never empty.
+        (texts.about, "", ""),
     ]
 }
 
@@ -599,7 +631,7 @@ mod tests {
 
         for code in [
             KeyCode::Char('0'),
-            KeyCode::Char('5'),
+            KeyCode::Char('6'),
             KeyCode::Char('c'),
             KeyCode::Char('j'),
             KeyCode::Char(' '),

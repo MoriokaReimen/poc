@@ -688,6 +688,9 @@ fn fr_8_shift_tab_while_a_dialog_is_open_does_nothing() {
 #[test]
 fn ac_11_shift_tab_selects_the_previous_tab() {
     let mut tui = start(Library::default());
+    // about-tab FR-1: the last tab is About.
+    tui.send(SHIFT_TAB);
+    assert_eq!(tui.row(2), panel_top("About", 80));
     tui.send(SHIFT_TAB);
     assert_eq!(tui.row(2), panel_top("Downloads", 80));
     tui.send(SHIFT_TAB);
@@ -727,7 +730,8 @@ fn fr_14_click_on_row_1_outside_the_tab_names_does_nothing() {
     let mut tui = start(Library::default());
     let divider = tui.find(1, "│");
     assert_click_ignored(&mut tui, divider, 1);
-    let end = tui.find(1, "Downloads") + 12;
+    // about-tab FR-1: the last tab name is About; its label ends one column after the text.
+    let end = tui.find(1, "About") + 7;
     assert_click_ignored(&mut tui, end, 1);
     assert_click_ignored(&mut tui, 80, 1);
 }

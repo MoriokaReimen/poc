@@ -1,10 +1,10 @@
 //! The library: the subscribed podcasts with their episodes, as `library.json` keeps them.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::mem;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 const VERSION: i64 = 1;
@@ -50,6 +50,10 @@ pub struct Library {
         with = "player_format"
     )]
     pub player: PlayerSettings,
+    /// The listening time of each local date in whole seconds (about-tab FR-10). In
+    /// `library.json` as `"listening": { "<YYYY-MM-DD>": <seconds> }`, left out while empty.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub listening: BTreeMap<NaiveDate, u64>,
 }
 
 /// The settings of the player that are kept between runs. The default is 100 %, not muted, 1.0x.
@@ -296,6 +300,19 @@ impl Track {
 }
 
 impl Library {
+    /// Adds `seconds` to the listening time of `date`. The sum stops at [`u64::MAX`].
+    pub(crate) fn add_listening(&mut self, date: NaiveDate, seconds: u64) {
+        let total = self.listening.entry(date).or_default();
+        *total = total.saturating_add(seconds);
+    }
+
+    /// Removes the listening times of the days that are more than 30 days before `today`
+    /// (about-tab FR-11).
+    pub(crate) fn prune_listening(&mut self, today: NaiveDate) {
+        self.listening
+            .retain(|date, _| today.signed_duration_since(*date).num_days() <= 30);
+    }
+
     /// The item that `key` names, or `None` when it is no longer in the library.
     pub(crate) fn item(&self, key: &ItemKey) -> Option<Item<'_>> {
         let (podcast, id) = match key {
@@ -585,6 +602,83 @@ mod tests {
             }],
             ..Library::default()
         }
+    }
+
+    fn date(text: &str) -> NaiveDate {
+        text.parse().unwrap()
+    }
+
+    fn listening(days: &[(&str, u64)]) -> BTreeMap<NaiveDate, u64> {
+        days.iter()
+            .map(|&(day, seconds)| (date(day), seconds))
+            .collect()
+    }
+
+    #[test]
+    fn about_tab_file_format_has_the_listening_times() {
+        let mut library = library();
+        library.listening = listening(&[("2026-12-19", 2400), ("2026-12-08", 525)]);
+        let mut expected = example();
+        expected["listening"] = json!({ "2026-12-08": 525, "2026-12-19": 2400 });
+
+        let text = library.to_json();
+
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+        assert_eq!(Library::parse(&text), Ok(library));
+    }
+
+    #[test]
+    fn about_tab_file_format_leaves_out_empty_listening_times() {
+        let json: Value = serde_json::from_str(&library().to_json()).unwrap();
+        assert_eq!(json.get("listening"), None);
+        // A file without the key has no listening times.
+        let parsed = Library::parse(&example().to_string()).unwrap();
+        assert!(parsed.listening.is_empty());
+    }
+
+    #[test]
+    fn about_tab_fr_10_listening_times_add_up_and_saturate() {
+        let mut library = Library::default();
+        library.add_listening(date("2026-12-20"), 30);
+        library.add_listening(date("2026-12-20"), 90);
+        library.add_listening(date("2026-12-19"), 5);
+        assert_eq!(
+            library.listening,
+            listening(&[("2026-12-19", 5), ("2026-12-20", 120)])
+        );
+
+        library.add_listening(date("2026-12-20"), u64::MAX);
+        assert_eq!(library.listening[&date("2026-12-20")], u64::MAX);
+    }
+
+    #[test]
+    fn about_tab_ac_10_days_more_than_30_days_ago_are_removed() {
+        let mut library = Library {
+            listening: listening(&[
+                ("2026-11-19", 1),
+                ("2026-11-20", 2),
+                ("2026-12-20", 3),
+                ("2026-12-21", 4),
+            ]),
+            ..Library::default()
+        };
+        library.prune_listening(date("2026-12-20"));
+        let expected = listening(&[("2026-11-20", 2), ("2026-12-20", 3), ("2026-12-21", 4)]);
+        assert_eq!(library.listening, expected);
+    }
+
+    #[test]
+    fn about_tab_fr_11_pruning_counts_days_across_a_year() {
+        let mut library = Library {
+            listening: listening(&[("2026-12-01", 1), ("2026-12-02", 2)]),
+            ..Library::default()
+        };
+        library.prune_listening(date("2027-01-01"));
+        assert_eq!(library.listening, listening(&[("2026-12-02", 2)]));
+
+        let mut empty = Library::default();
+        empty.prune_listening(date("2026-12-20"));
+        assert!(empty.listening.is_empty());
     }
 
     #[test]

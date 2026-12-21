@@ -14,9 +14,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{Local, Utc};
 use poc::{
-    App, BackgroundWorker, Config, Event, Library, Screen, Signal, app_directory,
+    App, BackgroundWorker, Config, Event, Library, Paths, Screen, Signal, app_directory,
     is_panic_contained, load_library, lock_data, prepare_log, prepare_media, run,
     stop_every_yt_dlp, write_error,
 };
@@ -131,7 +131,10 @@ fn run_in_terminal(
     };
     match start_terminal() {
         Ok((terminal, size)) => {
-            let app = App::new(size, config, library);
+            let [config_home, data_home, state_home, home] =
+                ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "HOME"].map(env::var_os);
+            let paths = Paths::new(config_home, data_home, state_home, home);
+            let app = App::new(size, config, library).with_paths(paths);
             run_app(app, terminal, worker, sender, events, &mut stderr)
         }
         Err(error) => {
@@ -173,6 +176,8 @@ fn run_app(
 ) -> ExitCode {
     send_terminal_events(sender.clone());
     send_ticks(sender.clone());
+    // Here, because `run` ends with `Worker::finish`, which stops it (about-tab FR-5).
+    worker.check_yt_dlp();
     let mut screen = RealScreen {
         terminal,
         events: sender,
@@ -220,11 +225,20 @@ fn send_terminal_events(events: Sender<io::Result<Event>>) {
     });
 }
 
-/// Sends the time since now to `events` from a thread, at once and then at intervals.
+/// Sends the time since now to `events` from a thread, at once and then at intervals, each time
+/// after the local time.
 fn send_ticks(events: Sender<io::Result<Event>>) {
     let start = Instant::now();
     thread::spawn(move || {
-        while events.send(Ok(Event::Tick(start.elapsed()))).is_ok() {
+        loop {
+            let local_time = Event::LocalTime(Local::now().naive_local());
+            let sent = events.send(Ok(local_time));
+            if sent
+                .and_then(|()| events.send(Ok(Event::Tick(start.elapsed()))))
+                .is_err()
+            {
+                return;
+            }
             thread::sleep(TICK_INTERVAL);
         }
     });

@@ -24,7 +24,7 @@ use std::io::{self, Write};
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use ratatui::crossterm::event;
 
 use widgets::clean;
@@ -40,14 +40,14 @@ pub use config::{
 pub use download::{DownloadError, DownloadedFile, download};
 pub use feed::{LoadError, load_feed, parse_feed};
 pub use files::{
-    DataLock, app_directory, append_log, load_library, lock_data, prepare_log, prepare_media,
-    save_library,
+    DataLock, Paths, app_directory, append_log, load_library, lock_data, prepare_log,
+    prepare_media, save_library,
 };
 pub use library::{Episode, ItemKey, ItemState, Library, List, PlayerSettings, Podcast, Track};
 pub use panics::is_panic_contained;
 pub use worker::{Action, BackgroundWorker, Worker};
 pub use youtube::TrackSource;
-pub use ytdlp::{YtDlp, YtDlpError, stop_every_yt_dlp};
+pub use ytdlp::{YtDlp, YtDlpError, YtDlpVersionError, stop_every_yt_dlp};
 
 /// What the run loop waits for.
 #[derive(Debug)]
@@ -80,6 +80,14 @@ pub enum Event {
     /// ones come often enough for an interval in minutes, with gaps of any length while the
     /// computer sleeps.
     Tick(Duration),
+    /// The local time of the computer, in its time zone. The program sends it immediately before
+    /// every [`Event::Tick`]. It only sets the current date and time for the listening time
+    /// (about-tab FR-10) and never changes the screen by itself.
+    LocalTime(NaiveDateTime),
+    /// [`BackgroundWorker::check_yt_dlp`] has ended: the first line of the output of
+    /// `yt-dlp --version`, or why there is none (about-tab FR-5). The text may hold control
+    /// characters.
+    YtDlpVersion(Result<String, YtDlpVersionError>),
     /// [`Action::CheckFeed`] has ended. Each one is answered exactly once, also when its podcast
     /// was removed in the meantime.
     FeedChecked {
@@ -237,11 +245,12 @@ pub fn write_error(err: &mut impl Write, message: impl Display) {
     let _ = writeln!(err, "poc: {message}");
 }
 
-/// Whether `event` never changes the screen of `app`: a tick within the same second, or a move of
-/// the mouse, which terminals report often.
+/// Whether `event` never changes the screen of `app`: a tick within the same second, the local
+/// time, which only comes before a tick, or a move of the mouse, which terminals report often.
 fn is_idle(app: &App, event: &Event) -> bool {
     match event {
         Event::Tick(time) => !app.is_new_second(*time),
+        Event::LocalTime(_) => true,
         Event::Terminal(event::Event::Mouse(mouse)) => mouse.kind == event::MouseEventKind::Moved,
         _ => false,
     }
@@ -377,6 +386,38 @@ mod tests {
 
         assert_eq!(code, 0);
         assert_eq!(*calls.borrow(), ["draw", "read", "read", "restore"]);
+    }
+
+    /// about-tab FR-10: the local time only sets the date; the tick after it redraws.
+    #[test]
+    fn about_tab_local_time_does_not_redraw() {
+        let calls = RefCell::new(Vec::new());
+        let mut screen = FakeScreen {
+            calls: &calls,
+            draw_error: None,
+        };
+        let time = "2026-12-20T10:00:01".parse().unwrap();
+        let mut events = [
+            Event::LocalTime(time),
+            Event::Tick(Duration::from_secs(1)),
+            Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
+        ]
+        .into_iter();
+
+        let code = run(
+            App::new(Size::new(80, 24), Config::default(), Library::default()),
+            &mut screen,
+            &mut IdleWorker,
+            || {
+                calls.borrow_mut().push("read");
+                Ok(events.next().expect("the app reads on after `q`"))
+            },
+            &mut Vec::new(),
+        );
+
+        assert_eq!(code, 0);
+        let expected = ["draw", "read", "read", "draw", "read", "restore"];
+        assert_eq!(*calls.borrow(), expected);
     }
 
     /// charts FR-4, FR-7: the sound meter and the speed chart change with these events, so the

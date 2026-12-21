@@ -10,7 +10,7 @@ pub(super) const SIZE: Size = Size::new(50, 21);
 /// Returns the text of the dialog: one row per key, with the descriptions at the same column.
 pub(super) fn text(texts: &Texts) -> String {
     [
-        ("1-4", texts.go_to_tab),
+        ("1-5", texts.go_to_tab),
         ("Tab", texts.next_tab),
         ("j/k", texts.move_selection),
         ("Enter", texts.open_or_play),
