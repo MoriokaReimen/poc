@@ -209,7 +209,11 @@ impl Playback {
         let (left, right) = frame?;
         if let Some(levels) = self.meter.push((left + right) / 2.0) {
             let id = self.id;
-            let _ = self.events.send(Ok(Event::SoundLevels { id, levels }));
+            let _ = self.events.send(Ok(Event::SoundLevels {
+                id,
+                levels,
+                wave: self.meter.wave(),
+            }));
         }
         Some([left * self.gain, right * self.gain])
     }

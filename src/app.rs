@@ -397,7 +397,7 @@ impl App {
         let [tab_bar, content, player, status] = area.layout(&Layout::vertical([
             Constraint::Length(1),
             Constraint::Fill(1),
-            Constraint::Length(3),
+            Constraint::Length(self.player_height()),
             Constraint::Length(1),
         ]));
         self.draw_tab_bar(frame, tab_bar);
@@ -406,7 +406,14 @@ impl App {
         let inside = panel.inner(player);
         let (text, bar) = self.player_line(usize::from(inside.width));
         self.hits.bar = bar.map_or_else(Rect::default, |x| player::bar_area(inside, x));
-        frame.render_widget(Paragraph::new(text).block(panel), player);
+        frame.render_widget(panel, player);
+        // The player row is the last row inside the panel, below the wave (player-wave FR-2, FR-3).
+        let [wave, row] = inside.layout(&Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(1),
+        ]));
+        frame.render_widget(Paragraph::new(text), row);
+        self.draw_wave(frame, wave);
         if let Some(meter) = self.meter_line() {
             // Columns `W`-19 to `W`-2 of the top border (charts FR-1).
             let x = player.right().saturating_sub(20);
@@ -564,10 +571,16 @@ fn guided(text: &str, guide: &str) -> String {
 impl App {
     /// The number of list rows that the content panel shows, which a page key moves by.
     fn page(&self) -> usize {
-        // The tab bar, the player panel, the status line and the borders of the content panel,
+        // The tab bar, the status line, the borders of the content panel, the player panel,
         // and in the Downloads tab the empty row and the two charts below the list (charts FR-5).
         let charts = if self.tab == DOWNLOADS { 3 } else { 0 };
-        usize::from(self.size.height.saturating_sub(7 + charts))
+        let fixed = 4 + self.player_height() + charts;
+        usize::from(self.size.height.saturating_sub(fixed))
+    }
+
+    /// The rows of the player panel on the current screen (player-wave FR-1).
+    fn player_height(&self) -> u16 {
+        player::panel_height(self.size.height, self.player.loaded_item().is_some())
     }
 }
 
