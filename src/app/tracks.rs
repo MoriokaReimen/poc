@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 
 use super::App;
 use super::core::Core;
-use super::ui::{Dialog, Input, Ui};
+use super::ui::{Confirm, Dialog, Input, Ui};
 use crate::widgets::{PANEL_MARGIN, clean, list, select_up_to, track_row};
 use crate::{Action, Track, TrackSource};
 
@@ -21,7 +21,9 @@ impl App {
             (KeyCode::Char('a'), _) => {
                 self.ui.dialog = Some(Dialog::Input(Input::Track, String::new()));
             }
-            (KeyCode::Char('x'), Some(_)) => self.ui.dialog = Some(Dialog::RemoveTrack),
+            (KeyCode::Char('x'), Some(_)) => {
+                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemoveTrack))
+            }
             (KeyCode::Enter | KeyCode::Char('d' | 'p'), Some(item)) => {
                 return self.handle_item_key(code, item, None);
             }

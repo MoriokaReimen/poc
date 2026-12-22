@@ -107,7 +107,18 @@ impl Core {
                 file,
                 result,
             } => self.file_deleted(&title, &file, result),
-            _ => Vec::new(),
+            // No `_`, so that the compiler asks where a new event belongs.
+            Event::Terminal(_)
+            | Event::Signal(_)
+            | Event::FeedLoaded { .. }
+            | Event::TracksLoaded { .. }
+            | Event::Tick(_)
+            | Event::LocalTime(_)
+            | Event::YtDlpVersion(_)
+            | Event::FeedChecked { .. }
+            | Event::SaveFailed(_)
+            | Event::Playback(_)
+            | Event::ClipboardRead(_) => Vec::new(),
         }
     }
 

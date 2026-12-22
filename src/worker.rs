@@ -243,7 +243,13 @@ impl BackgroundWorker {
             Action::LoadTracks { url, source } => self.load_tracks(url, source),
             Action::Download { id, url } => self.download(id, url),
             Action::DownloadTrack { id, track } => self.download_track(id, track),
-            _ => {}
+            // No `_`, so that the compiler asks where a new action belongs.
+            Action::SaveLibrary(_)
+            | Action::Log(_)
+            | Action::CancelDownload(_)
+            | Action::DeleteFile { .. }
+            | Action::Playback(_)
+            | Action::ReadClipboard { .. } => {}
         }
     }
 

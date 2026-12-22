@@ -25,7 +25,7 @@ use ratatui::layout::Size;
 use self::core::Core;
 use self::notice::Notice;
 use self::tab::Tab;
-use self::ui::{Dialog, Input, Ui, is_too_small};
+use self::ui::{Confirm, Dialog, Input, Ui, is_too_small};
 use crate::text::Texts;
 use crate::{Action, Config, Event, ItemKey, Library, Paths};
 
@@ -188,7 +188,7 @@ impl App {
             }
             Some(Dialog::Input(..)) => return self.handle_input_key(code),
             Some(Dialog::ChooseList { .. }) => return self.handle_choice_key(code),
-            Some(_) => return self.handle_confirmation_key(code),
+            Some(Dialog::Confirm(_)) => return self.handle_confirmation_key(code),
             None => return self.handle_main_key(code),
         }
         Vec::new()
@@ -226,13 +226,15 @@ impl App {
             return Vec::new();
         }
         let dialog = self.ui.dialog.take().filter(|_| code == KeyCode::Char('y'));
-        match dialog {
-            Some(Dialog::RemovePodcast) => self.remove_selected_podcast(),
-            Some(Dialog::DeleteFile { file, .. }) => self.core.delete_file(&file),
-            Some(Dialog::RemoveList) => self.remove_selected_list(),
-            Some(Dialog::RemoveItem) => self.remove_selected_item(),
-            Some(Dialog::RemoveTrack) => self.remove_selected_track(),
-            _ => Vec::new(),
+        let Some(Dialog::Confirm(confirm)) = dialog else {
+            return Vec::new();
+        };
+        match confirm {
+            Confirm::RemovePodcast => self.remove_selected_podcast(),
+            Confirm::DeleteFile { file, .. } => self.core.delete_file(&file),
+            Confirm::RemoveList => self.remove_selected_list(),
+            Confirm::RemoveItem => self.remove_selected_item(),
+            Confirm::RemoveTrack => self.remove_selected_track(),
         }
     }
 
@@ -643,9 +645,12 @@ mod tests {
     #[test]
     fn url_paste_fr_3_confirmation_dialog_is_kept() {
         let mut app = App::new(Size::new(80, 24), dark(), Library::default());
-        app.ui.dialog = Some(Dialog::RemovePodcast);
+        app.ui.dialog = Some(Dialog::Confirm(Confirm::RemovePodcast));
         app.ui.paste("y");
-        assert!(matches!(app.ui.dialog, Some(Dialog::RemovePodcast)));
+        assert!(matches!(
+            app.ui.dialog,
+            Some(Dialog::Confirm(Confirm::RemovePodcast))
+        ));
     }
 
     /// C-11: a full-width character that does not fit is left out, not cut in half.
