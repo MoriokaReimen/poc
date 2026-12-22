@@ -678,7 +678,7 @@ fn ac_14_help_equals_the_fixture() {
     tui.send(key('?'));
     let help = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/specs/list-search/help-80x24.txt"
+        "/specs/episode-description/help-80x24.txt"
     ));
     assert_eq!(tui.rows(), fixture(help));
     assert_eq!(HELP, help);

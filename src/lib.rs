@@ -38,7 +38,7 @@ pub use config::{
     AutoDeleteConfig, Config, ConfigError, DownloadConfig, Language, Theme, UpdateConfig,
 };
 pub use download::{DownloadError, DownloadedFile, YtDlpError, download};
-pub use feed::{LoadError, load_feed, parse_feed};
+pub use feed::{LoadError, load_feed, parse_description, parse_feed};
 pub use files::{
     DataLock, Paths, app_directory, append_log, load_library, lock_data, prepare_log,
     prepare_media, save_library,
@@ -65,6 +65,15 @@ pub enum Event {
         url: String,
         /// The podcast to add, or why there is none.
         result: Result<Podcast, LoadError>,
+    },
+    /// [`Action::LoadDescription`] has ended.
+    DescriptionLoaded {
+        /// The URL of the action.
+        url: String,
+        /// The ID of the action.
+        id: String,
+        /// The description as [`parse_description`] returns it, or why the feed cannot be loaded.
+        result: Result<Option<String>, LoadError>,
     },
     /// [`Action::LoadTracks`] has ended.
     TracksLoaded {

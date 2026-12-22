@@ -486,12 +486,20 @@ fn ac_9_help_equals_fixture() {
     ));
     let expected = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/specs/list-search/help-80x24.txt"
+        "/specs/episode-description/help-80x24.txt"
     ));
     assert_eq!(tui.rows(), fixture(expected));
-    // about-tab adds the fifth tab to row 1 and makes `1-4` `1-5` in row 3. list-search adds the
-    // key `/` in row 19, which moves the rows below it down by one.
-    assert_fixture_rows_but_5_and_24(&tui, own, &[1, 3, 19, 20, 21, 22, 23]);
+    // about-tab makes `1-4` `1-5` in row 3. list-search and episode-description add the keys `/`
+    // and `i` above `?` in row 19, and the dialog starts one row higher.
+    for (row, text) in (1..).zip(fixture(own)) {
+        let shown = match row {
+            2 | 4..=18 => row - 1,
+            19..=22 => row + 1,
+            _ => continue,
+        };
+        let dialog: String = text.chars().skip(15).take(50).collect();
+        assert_eq!(columns(&tui, shown, 16, 65), dialog, "row {row}");
+    }
     assert_eq!(HELP, expected);
 }
 

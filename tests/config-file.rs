@@ -12,7 +12,7 @@ use ratatui::style::Color;
 // Each title with its first column and its row, both from 0.
 const PODCASTS: (&str, u16, u16) = ("Podcasts", 2, 1);
 const PLAYER: (&str, u16, u16) = ("Player", 2, 20);
-const HELP: (&str, u16, u16) = ("Help", 17, 1);
+const HELP: (&str, u16, u16) = ("Help", 17, 0);
 
 /// The 80x24 screen after startup with `config` as the file content, and after pressing `keys`.
 fn screen(config: &str, keys: &str) -> Buffer {

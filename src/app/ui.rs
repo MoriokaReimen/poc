@@ -67,6 +67,16 @@ pub(super) enum Dialog {
         input: String,
         selection: ListState,
     },
+    /// Shows the description of the episode `item` with this title.
+    Description {
+        item: ItemKey,
+        title: String,
+        /// The rows of the text as they are shown, or `None` while it is loading. No rows mean
+        /// that there is no description.
+        rows: Option<Vec<String>>,
+        /// The index of the first visible row.
+        offset: usize,
+    },
 }
 
 /// What a confirmation dialog asks.
@@ -294,6 +304,7 @@ impl Ui {
                 return;
             }
             Some(Dialog::Search { .. }) => return self.draw_search(core, frame),
+            Some(Dialog::Description { .. }) => return self.draw_description(frame),
             Some(Dialog::Confirm(confirm)) => {
                 let confirm = confirm.clone();
                 let (title, question) = self.confirmation(&confirm, core, text_width);

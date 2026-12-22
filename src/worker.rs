@@ -14,6 +14,7 @@ use chrono::Utc;
 
 use crate::audio::DeviceOutput;
 use crate::download::{file_name, part_name};
+use crate::feed::load_description;
 use crate::files::{MEDIA, delete_media};
 use crate::ytdlp::track_file_name;
 use crate::{
@@ -43,6 +44,15 @@ pub enum Action {
         id: u64,
         /// The URL of the feed.
         url: String,
+    },
+    /// Load the feed of a podcast again for the description of one episode, and answer with
+    /// [`Event::DescriptionLoaded`] (episode-description FR-1). The limits of
+    /// [`Action::LoadFeed`] apply.
+    LoadDescription {
+        /// The URL of the feed. Its podcast may be removed.
+        url: String,
+        /// The ID of the episode.
+        id: String,
     },
     /// Ask `yt-dlp` for the titles of a track or playlist, and answer with [`Event::TracksLoaded`].
     LoadTracks {
@@ -240,6 +250,7 @@ impl BackgroundWorker {
         match action {
             Action::LoadFeed(url) => self.load_feed(url, None),
             Action::CheckFeed { id, url } => self.load_feed(url, Some(id)),
+            Action::LoadDescription { url, id } => self.load_description(url, id),
             Action::LoadTracks { url, source } => self.load_tracks(url, source),
             Action::Download { id, url } => self.download(id, url),
             Action::DownloadTrack { id, track } => self.download_track(id, track),
@@ -263,6 +274,15 @@ impl BackgroundWorker {
                 Some(id) => Event::FeedChecked { id, result },
                 None => Event::FeedLoaded { url, result },
             }));
+        });
+    }
+
+    /// Starts the thread of an [`Action::LoadDescription`].
+    fn load_description(&self, url: String, id: String) {
+        let events = self.events.clone();
+        thread::spawn(move || {
+            let result = load_description(&url, &id, FEED_TIMEOUT);
+            let _ = events.send(Ok(Event::DescriptionLoaded { url, id, result }));
         });
     }
 
@@ -476,6 +496,7 @@ impl Worker for BackgroundWorker {
         match action {
             Action::LoadFeed(_)
             | Action::CheckFeed { .. }
+            | Action::LoadDescription { .. }
             | Action::LoadTracks { .. }
             | Action::Download { .. }
             | Action::DownloadTrack { .. } => self.start_thread(action),

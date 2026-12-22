@@ -111,6 +111,7 @@ impl Core {
             Event::Terminal(_)
             | Event::Signal(_)
             | Event::FeedLoaded { .. }
+            | Event::DescriptionLoaded { .. }
             | Event::TracksLoaded { .. }
             | Event::Tick(_)
             | Event::LocalTime(_)

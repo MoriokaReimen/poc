@@ -328,7 +328,7 @@ fn c_10_titles_are_cyan() {
     tui.send(key('?'));
     let buffer = tui.buffer();
     // Row and first column, both from 0, of each title in help-80x24.txt.
-    for (title, x, y) in [("Podcasts", 2, 1), ("Help", 17, 1), ("Player", 2, 20)] {
+    for (title, x, y) in [("Podcasts", 2, 1), ("Help", 17, 0), ("Player", 2, 20)] {
         for (x, letter) in (x..).zip(title.chars()) {
             assert_eq!(buffer[(x, y)].symbol(), letter.to_string());
             assert_eq!(buffer[(x, y)].fg, Color::Cyan, "{title}");

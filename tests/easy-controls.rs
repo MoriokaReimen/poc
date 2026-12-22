@@ -988,8 +988,9 @@ fn fr_13_click_on_the_bar_with_an_unknown_length_does_nothing() {
 #[test]
 fn ac_16_click_on_a_tab_while_help_is_open_does_nothing() {
     let mut tui = start(Library::default());
-    tui.send(key('?'));
+    // Before help covers a part of the tab bar (episode-description FR-20).
     let column = tui.find(1, "Downloads");
+    tui.send(key('?'));
     assert_click_ignored(&mut tui, column, 1);
     assert_eq!(tui.rows(), fixture(HELP));
 }
@@ -1001,8 +1002,9 @@ fn fr_14_mouse_does_nothing_while_any_dialog_is_open() {
         ..two()
     };
     for keys in ["?", "a", "x", "\np"] {
+        // Before help covers a part of the tab bar (episode-description FR-20).
+        let downloads = start(library.clone()).find(1, "Downloads");
         let mut tui = after(library.clone(), keys);
-        let downloads = tui.find(1, "Downloads");
         assert_click_ignored(&mut tui, downloads, 1);
         // A list row behind the dialog, and one of the dialog.
         assert_click_ignored(&mut tui, 5, 4);

@@ -17,10 +17,10 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T07:51:18Z" }
 - FR-1: `i` on an episode, in an episode list, an open my list or the Downloads tab, opens the dialog and loads the feed of its podcast in the background.
 - FR-2: `i` does nothing on a track, without a selected item and in every other view.
 - FR-3: The dialog has the title of the episode as its title, cut as in C-12, is 76 columns wide and 18 rows high and is centered. Its first 15 rows hold the text, the last row the keys.
-- FR-4: The first row of the text is `Loading...` until the feed is there, and `No description` when the episode is no longer in the feed or its description is empty.
+- FR-4: The first row of the text is `Loading...` until the feed is there, and `No description` when the episode is no longer in the feed or its description is empty, also when the feed has no audio episodes any more.
 - FR-5: `Esc` and `i` close the dialog.
 - FR-6: A result only goes to an open dialog that is loading and that is for the same episode. Otherwise a description is ignored.
-- FR-7: When the feed cannot be loaded, the dialog of this episode closes if it is still loading, and `Cannot load <url>: <reason>` is shown and logged with the reasons of `feed-subscription` FR-7. The limits of `feed-subscription` FR-8 apply.
+- FR-7: When the feed cannot be loaded, the dialog of this episode closes if it is still loading, and `Cannot load <url>: <reason>` is shown and logged with the reasons of `feed-subscription` FR-7, except `no audio episodes` (FR-4). The limits of `feed-subscription` FR-8 apply.
 - FR-8: The library is not changed: showing a description adds no episode, removes no `●` mark and saves nothing.
 
 ### Which text
@@ -30,14 +30,14 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T07:51:18Z" }
 ### From HTML to text
 - FR-11: HTML tags and comments are left out, and also the content of `script` and `style`. A `<` that no letter, `/` or `!` follows is text.
 - FR-12: `br` starts a new row. The start and the end of `div`, `li` and `tr` start a new row if the current one is not empty. The start and the end of `p`, `h1` to `h6`, `ul`, `ol` and `blockquote` put one empty row between the text before and after them.
-- FR-13: An `li` starts with `• `. The text of a block that begins directly after it stays on this row.
+- FR-13: An `li` starts with `• `. The text of a block that begins directly after it stays on this row. An `li` without text is left out.
 - FR-14: In a description with one of the tags of FR-12, line breaks in the source are spaces. In any other description they start a new row.
-- FR-15: HTML character references such as `&amp;`, `&eacute;` and `&#8217;` become their characters. An unknown one stays as it is.
-- FR-16: Several spaces in a row become one, and spaces at the start and the end of a row are left out. Several empty rows in a row become one, and those at the start and the end are left out.
+- FR-15: HTML character references such as `&amp;`, `&eacute;` and `&#8217;` become their characters, each one once. An unknown one stays as it is.
+- FR-16: A no-break space (`&nbsp;`) counts as a space. Several spaces in a row become one, and spaces at the start and the end of a row are left out. Several empty rows in a row become one, and those at the start and the end are left out.
 - FR-17: C-26 applies to each row. Overrides C-26 for line breaks, which FR-12 and FR-14 handle.
 
 ### Reading
-- FR-18: Text that is wider than the 72 columns of the dialog continues on the next row (C-12). A row is broken at a space, which is then left out, or before or after a full-width character. A longer word is broken at the end of the row.
+- FR-18: Text that is wider than the 72 columns of the dialog continues on the next row (C-12). A row is broken at a space, which is then left out, or before or after a full-width character. A word that is wider than a row starts on a new row and is broken at the end of each row.
 - FR-19: `j` or `Down` and `k` or `Up` scroll by one row, `PageDown` and `PageUp` by 15 rows, and `Home` and `End` go to the start and the end. Scrolling stops at the first row, and when the last row of the text is the last visible one. A text of at most 15 rows does not scroll.
 
 ### Help
@@ -62,7 +62,7 @@ The terminal is 80x24, the theme is `dark` and the app uses an in-memory screen,
 - AC-5 (FR-7): Given AC-1, when the load fails with the status 404, then the dialog is closed, row 24 is ` Cannot load https://a.example/rss: HTTP 404` and the message is logged. When the dialog was closed before, the message is shown as well; an open dialog of `E2` stays.
 - AC-6 (FR-8): Given `E1` is new, after AC-2 and `Esc` it still has its mark, and the library was not saved.
 - AC-7 (FR-9, FR-10): In an RSS feed, `content:encoded` is used before `description`, and `description` when `content:encoded` is missing or `<p> </p>`. In an Atom feed, `content` (also of the type `xhtml`) is used before `summary`. An unknown ID and an entry without a description give none. Of two entries with the same ID, the first one counts.
-- AC-8 (FR-11, FR-12, FR-15): `<p>A &amp;amp; <b>B</b></p><!-- x --><script>y</script><p>C<br>D&amp;eacute;</p>` as the content of a CDATA section gives the rows `A & B`, an empty one, `C` and `Dé`. `1 < 2 &amp;nope;` stays `1 < 2 &nope;`.
+- AC-8 (FR-11, FR-12, FR-15): `<p>A &amp; <b>B</b></p><!-- x --><script>y</script><p>C<br>D&eacute;</p>` as the content of a CDATA section gives the rows `A & B`, an empty one, `C` and `Dé`. `1 < 2 &nope;` stays `1 < 2 &nope;`. `&amp;lt;` gives `&lt;`, because each reference is replaced once.
 - AC-9 (FR-12, FR-13): `Links:<ul><li><p>One</p></li><li>Two</li></ul>End` gives `Links:`, an empty row, `• One`, `• Two` with one empty row between them because of the `p`, an empty row and `End`.
 - AC-10 (FR-14, FR-16): `One\r\nTwo\n\n\n\nThree  <b>x</b>\n` gives `One`, `Two`, an empty row and `Three x`. `<p>One\nTwo</p>` gives `One Two`.
 - AC-11 (FR-17): A tab and an escape character in a description are shown as spaces.

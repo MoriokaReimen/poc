@@ -3,6 +3,7 @@
 mod about;
 mod charts;
 mod core;
+mod description;
 mod downloads;
 mod help;
 mod hints;
@@ -143,6 +144,9 @@ impl App {
                 self.ui.about.version = Some(result);
                 Vec::new()
             }
+            Event::DescriptionLoaded { url, id, result } => {
+                self.description_loaded(url, id, result)
+            }
             event => self.core.handle_result(event),
         }
     }
@@ -190,6 +194,7 @@ impl App {
             Some(Dialog::Input(..)) => return self.handle_input_key(code),
             Some(Dialog::ChooseList { .. }) => return self.handle_choice_key(code),
             Some(Dialog::Search { .. }) => self.handle_search_key(code),
+            Some(Dialog::Description { .. }) => self.handle_description_key(code),
             Some(Dialog::Confirm(_)) => return self.handle_confirmation_key(code),
             None => return self.handle_main_key(code),
         }
@@ -284,6 +289,7 @@ impl App {
             KeyCode::Enter => self.core.play(item, list),
             KeyCode::Char('d') => self.core.request_download(item),
             KeyCode::Char('p') => self.choose_list(item),
+            KeyCode::Char('i') => self.open_description(item),
             _ => Vec::new(),
         }
     }
@@ -451,9 +457,10 @@ mod tests {
 
         let rows = rows(&mut app, 100, 32);
 
-        // The 50x22 dialog has 25 columns and 5 rows free on each side.
+        // The 50x23 dialog has 25 columns free on each side, 4 rows above and 5 rows below
+        // (episode-description FR-20).
         let inside = |row: usize| rows[row - 1].chars().skip(25).take(50).collect::<String>();
-        assert_eq!(inside(6), format!("╭ Help {}╮", "─".repeat(42)));
+        assert_eq!(inside(5), format!("╭ Help {}╮", "─".repeat(42)));
         assert_eq!(inside(27), format!("╰{}╯", "─".repeat(48)));
     }
 
