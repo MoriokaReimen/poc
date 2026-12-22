@@ -4,6 +4,7 @@ mod common;
 
 use std::cell::RefCell;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::process::Stdio;
 
 use common::{

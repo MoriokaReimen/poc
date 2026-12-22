@@ -1,5 +1,6 @@
 //! FR-12 of `specs/youtube-music-download/requirement.md` for a panic. It has a file of its own,
 //! because it stops every `yt-dlp` of the test process.
+#![cfg(target_os = "linux")]
 
 mod common;
 

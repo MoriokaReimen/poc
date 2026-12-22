@@ -6,8 +6,7 @@ mod tools;
 
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, Read, Write as _};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -176,19 +175,20 @@ fn token_in(content: &str) -> Option<&str> {
     Some(content.trim()).filter(|token| !token.is_empty())
 }
 
-/// Writes a new random token to its file, which only the user can read, and returns it.
+/// Writes a new random token to its file, which only the user can read, and returns it. On Windows,
+/// the file gets the access rights of its directory (cross-platform FR-8).
 fn create_token(data_dir: &Path) -> io::Result<String> {
     let mut bytes = [0; 32];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes)?;
     let token = hex(&bytes);
     let temporary = data_dir.join("mcp-token.tmp");
     // One that an interrupted write has left may be readable for others.
     let _ = fs::remove_file(&temporary);
-    let mut file = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temporary)?;
     let result = file
         .write_all(format!("{token}\n").as_bytes())
         .and_then(|()| file.sync_all())

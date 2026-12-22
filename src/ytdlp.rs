@@ -1,18 +1,26 @@
 //! Running the external program `yt-dlp`.
 
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel, sync_channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+#[cfg(unix)]
+use unix::{Group, Handle, exit_code};
+#[cfg(windows)]
+use windows::{Group, Handle, exit_code};
 
 use crate::download::{check, part_name};
 use crate::youtube::{is_id, parse_tracks};
@@ -34,8 +42,8 @@ const CHUNK: usize = 65_536;
 /// How many chunks of output can wait. Then `yt-dlp` waits too, so that the memory stays bounded.
 const WAITING_CHUNKS: usize = 16;
 
-/// The process groups of all `yt-dlp` that run.
-static RUNNING: Mutex<Vec<Pid>> = Mutex::new(Vec::new());
+/// All `yt-dlp` that run, by their process ID.
+static RUNNING: Mutex<BTreeMap<u32, Handle>> = Mutex::new(BTreeMap::new());
 
 /// How to start `yt-dlp`, and how long to wait for it. The default is what the program uses.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,7 +98,7 @@ impl YtDlp {
             json.extend_from_slice(output);
             Ok(())
         };
-        run(&mut command, cancelled, self.load_timeout, None, on_output)?;
+        run(command, cancelled, self.load_timeout, None, on_output)?;
         parse_tracks(&String::from_utf8_lossy(&json)).map_err(YtDlpError::Other)
     }
 
@@ -152,7 +160,7 @@ impl YtDlp {
             Ok(())
         };
         Ok(run(
-            &mut command,
+            command,
             cancelled,
             self.first_output,
             silence,
@@ -170,7 +178,7 @@ impl YtDlp {
     pub(crate) fn version(&self, cancelled: &AtomicBool) -> Result<String, YtDlpVersionError> {
         let mut command = Command::new(&self.program);
         command.arg("--version");
-        let process = Process::start(&mut command).map_err(|_| YtDlpVersionError::NotFound)?;
+        let process = Process::start(command).map_err(|_| YtDlpVersionError::NotFound)?;
         let mut output = Vec::new();
         let on_output = |chunk: &[u8]| {
             // Only the first line is needed, so the memory stays bounded.
@@ -204,7 +212,8 @@ fn finish(
     cancelled: &AtomicBool,
 ) -> Result<DownloadedFile, DownloadError> {
     let part = media_dir.join(part_name(stem));
-    let file = File::open(&part)?;
+    // Windows syncs only a file that is open for writing.
+    let file = File::options().write(true).open(&part)?;
     file.sync_all()?;
     let size = file.metadata()?.len();
     check(cancelled)?;
@@ -304,7 +313,7 @@ pub(crate) fn version_line(output: &str) -> Option<String> {
 /// Returns why `yt-dlp` failed, or that it was stopped because it took too long, `cancelled` is set
 /// or `on_output` returned an error.
 fn run(
-    command: &mut Command,
+    command: Command,
     cancelled: &AtomicBool,
     first: Duration,
     silence: Option<Duration>,
@@ -347,10 +356,9 @@ fn check_limits(cancelled: &AtomicBool, deadline: Instant) -> Result<(), YtDlpEr
     Ok(())
 }
 
-/// A `yt-dlp` with the processes that it starts. They are a process group of their own.
+/// A `yt-dlp` with the processes that it starts. They are a [`Group`] of their own.
 struct Process {
-    child: Child,
-    group: Pid,
+    group: Group,
     /// The pieces of stdout, until it is closed.
     output: Receiver<Vec<u8>>,
     /// The result of [`last_error`], once stderr is closed.
@@ -359,22 +367,22 @@ struct Process {
 
 impl Process {
     /// Starts `command` without access to the terminal, and reads its output on threads.
-    fn start(command: &mut Command) -> Result<Self, YtDlpError> {
-        command.process_group(0).stdin(Stdio::null());
+    fn start(mut command: Command) -> Result<Self, YtDlpError> {
+        command.stdin(Stdio::null());
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         // Locked until the group is in it, so that `stop_every_yt_dlp` misses none.
         let mut running = running();
-        let mut child = command.spawn().map_err(|error| match error.kind() {
+        let mut group = Group::spawn(command).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => YtDlpError::NotInstalled,
             _ => YtDlpError::Other(error.to_string()),
         })?;
-        let group = Pid::from_child(&child);
-        running.push(group);
+        running.insert(group.id(), group.handle());
         drop(running);
 
         // Both are there, because they are pipes and nothing else has taken them.
-        let stdout = child.stdout.take().expect("stdout is a pipe");
-        let stderr = child.stderr.take().expect("stderr is a pipe");
+        let (stdout, stderr) = group.take_output();
+        let stdout = stdout.expect("stdout is a pipe");
+        let stderr = stderr.expect("stderr is a pipe");
         let (output_sender, output) = sync_channel(WAITING_CHUNKS);
         thread::spawn(move || {
             read_output(stdout, |chunk| output_sender.send(chunk.to_vec()).is_ok());
@@ -384,7 +392,6 @@ impl Process {
             let _ = error_sender.send(last_error(stderr));
         });
         Ok(Self {
-            child,
             group,
             output,
             error,
@@ -402,7 +409,7 @@ impl Process {
     ) -> Result<ExitStatus, YtDlpError> {
         let mut deadline = Instant::now() + first;
         loop {
-            let status = self.child.try_wait();
+            let status = self.group.try_wait();
             if let Some(status) = status.map_err(|error| YtDlpError::Other(error.to_string()))? {
                 return Ok(status);
             }
@@ -446,32 +453,28 @@ impl Process {
         if status.success() {
             return Ok(());
         }
-        let code = status.code();
-        let code = code.unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
         let error = self.error.recv_timeout(GRACE).unwrap_or_default();
-        Err(failure(&error, code))
+        Err(failure(&error, exit_code(status)))
     }
 
     /// Ends every process that is left: first politely, because the released program deletes its
     /// temporary directory then.
     fn stop(&mut self) {
-        for signal in [Signal::TERM, Signal::KILL] {
-            // It fails when there is no process any more.
-            let _ = kill_process_group(self.group, signal);
+        let handle = self.group.handle();
+        for end in [Handle::ask_to_end, Handle::kill] {
+            end(&handle);
             if self.ends_within(GRACE) {
                 break;
             }
         }
-        running().retain(|group| *group != self.group);
+        running().remove(&self.group.id());
     }
 
     /// Waits for the end of all processes, and returns whether it came within `limit`.
     fn ends_within(&mut self, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
         loop {
-            // Until this has seen its end, the first process counts as one of the group.
-            let _ = self.child.try_wait();
-            if test_kill_process_group(self.group).is_err() {
+            if self.group.has_ended() {
                 return true;
             }
             if Instant::now() >= deadline {
@@ -482,7 +485,7 @@ impl Process {
     }
 }
 
-fn running() -> MutexGuard<'static, Vec<Pid>> {
+fn running() -> MutexGuard<'static, BTreeMap<u32, Handle>> {
     RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -491,8 +494,8 @@ fn running() -> MutexGuard<'static, Vec<Pid>> {
 /// Only for a panic hook that ends the program. [`Worker::finish`](crate::Worker::finish) is the
 /// normal way.
 pub fn stop_every_yt_dlp() {
-    for group in running().iter() {
-        let _ = kill_process_group(*group, Signal::TERM);
+    for group in running().values() {
+        group.ask_to_end();
     }
 }
 

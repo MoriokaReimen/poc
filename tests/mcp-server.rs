@@ -4,15 +4,20 @@ mod common;
 
 use std::fs;
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream};
+#[cfg(target_os = "linux")]
+use std::net::TcpListener;
+use std::net::TcpStream;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use common::pty::Pty;
 use common::{
-    ENTER, Pty, TempDir, Tui, assert_dialog, assert_no_dialog, columns, episode, file_names, key,
+    ENTER, TempDir, Tui, assert_dialog, assert_no_dialog, columns, episode, file_names, key,
     list_row, panel_row, panel_top, podcast, press, stderr, track_row,
 };
 use poc::{
@@ -262,6 +267,7 @@ fn ac_1_port_out_of_range_is_reported() {
 /// The local addresses on which the process `id` listens, as `/proc/net/tcp` writes them.
 ///
 /// Other programs of the computer do not matter, so the ports of the system are not tried out.
+#[cfg(target_os = "linux")]
 fn listening(id: u32) -> Vec<String> {
     let files = fs::read_dir(format!("/proc/{id}/fd")).unwrap();
     let links = files.filter_map(|file| fs::read_link(file.ok()?.path()).ok());
@@ -277,6 +283,7 @@ fn listening(id: u32) -> Vec<String> {
     sockets.collect()
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_2_without_the_table_there_is_no_port_and_no_token() {
     let dir = TempDir::new("ac_2");
@@ -291,12 +298,14 @@ fn ac_2_without_the_table_there_is_no_port_and_no_token() {
 }
 
 /// A port that no program uses.
+#[cfg(target_os = "linux")]
 fn free_port() -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.local_addr().unwrap().port()
 }
 
 /// Starts the program with the MCP server on `port`, on the About tab.
+#[cfg(target_os = "linux")]
 #[track_caller]
 fn start_enabled(dir: &TempDir, port: u16) -> Pty {
     dir.write_config(format!("[mcp]\nenabled = true\nport = {port}\n"));
@@ -313,11 +322,15 @@ fn new_token(data_dir: &Path) -> String {
     let token = fs::read_to_string(&path).unwrap().trim().to_owned();
     assert_eq!(token.len(), 64, "{token:?}");
     assert!(token.bytes().all(|b| b.is_ascii_hexdigit()), "{token:?}");
-    let mode = fs::metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     token
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_3_program_answers_requests_with_the_token_and_keeps_it() {
     let dir = TempDir::new("ac_3");
@@ -365,6 +378,7 @@ fn ac_4_used_port_is_an_error_message_and_the_app_goes_on() {
 }
 
 /// The message itself is checked above: only the changed cells of row 24 reach the terminal.
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_4_program_runs_without_the_server_when_the_port_is_used() {
     let dir = TempDir::new("ac_4");
@@ -377,6 +391,7 @@ fn ac_4_program_runs_without_the_server_when_the_port_is_used() {
     assert_eq!(pty.finish().1.code(), Some(0));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_4_used_port_is_the_error_of_the_system() {
     let dir = TempDir::new("ac_4_start");
@@ -423,6 +438,7 @@ fn ac_5_about_tab_shows_the_url() {
     assert_eq!(tui.row(24), status);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_6_open_connection_does_not_delay_quitting() {
     let dir = TempDir::new("ac_6");

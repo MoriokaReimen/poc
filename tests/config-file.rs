@@ -146,6 +146,7 @@ fn fr_6_file_that_is_not_utf_8_is_reported() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn ac_9_empty_xdg_config_home_means_the_home_directory() {
     let dir = TempDir::new("ac_9");
@@ -160,6 +161,7 @@ fn ac_9_empty_xdg_config_home_means_the_home_directory() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn ac_10_missing_home_is_reported() {
     let dir = TempDir::new("ac_10");
@@ -179,6 +181,7 @@ fn ac_11_argument_is_checked_before_the_file() {
 }
 
 /// The directory and the value that the parser quotes both have a line break.
+#[cfg(unix)]
 #[test]
 fn c_26_line_breaks_in_the_path_and_the_reason_become_spaces() {
     let dir = TempDir::new("c_26\npath");

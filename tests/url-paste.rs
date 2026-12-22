@@ -2,9 +2,10 @@
 
 mod common;
 
+#[cfg(target_os = "linux")]
+use common::pty::{End, run_in_pty};
 use common::{
-    ENTER, ESC, End, HELP, MAIN, Tui, assert_dialog, assert_no_dialog, fixture, key, podcast,
-    press, run_in_pty,
+    ENTER, ESC, HELP, MAIN, Tui, assert_dialog, assert_no_dialog, fixture, key, podcast, press,
 };
 use poc::{Action, Config, Event, Library, TrackSource};
 use ratatui::crossterm::event::MouseButton;
@@ -365,11 +366,15 @@ fn fr_5_clipboard_text_without_a_dialog_is_dropped() {
 
 // The real terminal (FR-1)
 
+#[cfg(target_os = "linux")]
 const PASTE_ON: &str = "\x1b[?2004h";
+#[cfg(target_os = "linux")]
 const PASTE_OFF: &str = "\x1b[?2004l";
 /// Leaves the alternate screen; `ratatui::restore` writes it.
+#[cfg(target_os = "linux")]
 const MAIN_SCREEN: &str = "\x1b[?1049l";
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_9_bracketed_paste_is_on_while_poc_runs_and_off_before_the_main_screen() {
     let (output, status) = run_in_pty("ac_9", End::Key(b'q'));

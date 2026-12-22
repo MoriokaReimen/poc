@@ -13,14 +13,13 @@ quick-xml = { version = "0.42", features = ["encoding"] }
 html-escape = "0.3"
 ratatui = "0.30"
 serde_json = { version = "1", features = ["raw_value"] }
-signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 ureq = "3.6"
 unicode-normalization = "0.1"
 rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
 timestretch = { version = "0.17", default-features = false }
-rustix = { version = "1", default-features = false, features = ["process", "std", "stdio"] }
+getrandom = { version = "0.4", features = ["std"] }
 rubato = { version = "5", default-features = false, features = ["fft_resampler"] }
 realfft = "3.5"
 arboard = { version = "3.7.0", default-features = false }
@@ -28,10 +27,21 @@ rmcp = { version = "3.16", default-features = false, features = ["server", "tran
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1", default-features = false, features = ["net", "rt", "sync"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["process", "std", "stdio"] }
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { version = "11", default-features = false, features = ["creation-flags", "job-object", "kill-on-drop", "std"] }
+
+[build-dependencies]
+# Not only for Windows: the build script runs on the system that compiles.
+winresource = { version = "0.1", default-features = false }
+
 # Decoding and changing the speed are too slow for debug builds otherwise.
 [profile.dev.package."*"]
 opt-level = 2
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 # The pseudo-terminal of the test that checks what the program writes to its terminal.
 rustix = { version = "1", default-features = false, features = ["process", "pty", "std", "termios"] }
