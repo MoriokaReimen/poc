@@ -118,7 +118,9 @@ impl Core {
             | Event::FeedChecked { .. }
             | Event::SaveFailed(_)
             | Event::Playback(_)
-            | Event::ClipboardRead(_) => Vec::new(),
+            | Event::ClipboardRead(_)
+            | Event::ToolCalled(_)
+            | Event::McpStarted(_) => Vec::new(),
         }
     }
 

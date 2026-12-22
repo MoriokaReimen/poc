@@ -22,6 +22,8 @@ pub(super) struct About {
     pub(super) paths: Paths,
     /// The answer of `yt-dlp --version`, once it has come.
     pub(super) version: Option<Result<String, YtDlpVersionError>>,
+    /// The URL of the MCP server, or the reason why it does not run. `None` when it is not enabled.
+    pub(super) mcp: Option<Result<String, String>>,
 }
 
 impl Ui {
@@ -50,7 +52,7 @@ impl Ui {
             labeled(t.media, &paths.media),
             labeled(t.log, &paths.log),
             labeled("yt-dlp", &self.version_text()),
-            String::new(),
+            self.mcp_line(),
             self.summary(core),
             String::new(),
         ];
@@ -67,6 +69,14 @@ impl Ui {
             Some(Err(YtDlpVersionError::NotFound)) => t.not_found.to_owned(),
             Some(Err(YtDlpVersionError::Unknown)) => t.unknown.to_owned(),
         }
+    }
+
+    /// Row 11: where the MCP server runs, or nothing when it is not enabled (mcp-server FR-6).
+    fn mcp_line(&self) -> String {
+        let mcp = self.about.mcp.as_ref();
+        mcp.map_or_else(String::new, |mcp| {
+            labeled("MCP", mcp.as_deref().unwrap_or(self.texts.not_running))
+        })
     }
 
     /// Row 12 (FR-6).
