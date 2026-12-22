@@ -427,12 +427,19 @@ impl App {
     /// Closes a dialog that asks about something in the lists, so that a key never confirms
     /// something else than it asked (FR-23).
     fn close_dialog(&mut self) {
-        let stays = matches!(
-            self.ui.dialog,
-            Some(Dialog::Help | Dialog::Input(Input::Podcast | Input::NewList | Input::Track, _))
-        );
-        if !stays {
-            self.ui.dialog = None;
+        // No `_`, so that the compiler asks what a new dialog does.
+        match self.ui.dialog {
+            Some(
+                Dialog::Confirm(_)
+                | Dialog::ChooseList { .. }
+                | Dialog::Input(Input::RenameList, _),
+            ) => self.ui.dialog = None,
+            Some(
+                Dialog::Help
+                | Dialog::Search { .. }
+                | Dialog::Input(Input::Podcast | Input::NewList | Input::Track, _),
+            )
+            | None => {}
         }
     }
 

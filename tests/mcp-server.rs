@@ -1813,6 +1813,23 @@ fn fr_23_help_and_new_list_input_stay_open() {
     assert_dialog(&tui, "New list", "ab", INPUT_KEYS);
 }
 
+/// The matches follow the change (list-search FR-13), and `Enter` selects what is shown.
+#[test]
+fn fr_23_search_stays_open() {
+    let mut tui = Tui::with_library(library());
+    keys(&mut tui, "/P3");
+
+    done(&mut tui, "remove_podcast", json!({"podcast": P1}));
+
+    assert_eq!(columns(&tui, 4, 3, 78), panel_top("Search", 76));
+    assert_eq!(columns(&tui, 5, 5, 8), "/P3 ");
+    assert_eq!(columns(&tui, 6, 7, 9), "P3 ");
+    tui.send(press(KeyCode::Enter));
+    assert_no_dialog(&tui);
+    keys(&mut tui, "x");
+    assert_dialog(&tui, "Remove podcast", "Remove \"P3\"?", "y: Yes  n: No");
+}
+
 #[test]
 fn ac_25_tab_stays_and_the_player_shows_the_item() {
     let mut tui = Tui::with_library(library());

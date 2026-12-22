@@ -93,7 +93,7 @@ A podcast is named by its feed URL and a my list by its name. An `item` is the t
 ### Screen
 - FR-21: The screen shows the effect of a tool at once. The tab does not change.
 - FR-22: The selection stays on its item when a tool moves its row. When the item is gone, the selection follows the rule after `x`. When the open podcast or list is gone, its view closes.
-- FR-23: An open confirmation, `Rename list` or `Add to list` dialog closes when a tool removes, renames or creates something, so that a key never confirms something other than what the dialog asked. Help and the other input dialogs stay open.
+- FR-23: An open confirmation, `Rename list` or `Add to list` dialog closes when a tool removes, renames or creates something, so that a key never confirms something other than what the dialog asked. Help, the search (`list-search`) and the other input dialogs stay open.
 - FR-24: The tools also work while the terminal is too small (C-8).
 
 ## Screen text
