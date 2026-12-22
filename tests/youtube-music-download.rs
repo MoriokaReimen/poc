@@ -1162,6 +1162,35 @@ fn fr_12_yt_dlp_can_clean_up_when_it_is_stopped() {
     assert!(dir.0.join("cleaned").exists());
 }
 
+/// The released program leaves what it has unpacked when it is stopped too early or killed.
+#[cfg(target_os = "linux")]
+#[test]
+fn fr_12_no_temporary_files_of_yt_dlp_are_left() {
+    let unpack = "printf '%s' \"$TMPDIR\" > \"$dir/temporary\"\n\
+                  mkdir \"$TMPDIR/_MEI1\" && : > \"$TMPDIR/_MEI1/file\"\n";
+    for (name, end) in [("stopped", ""), ("killed", STUBBORN), ("ended", "finish\n")] {
+        let dir = data(&format!("fr_12_temporary_{name}"), &[]);
+        let hangs = name != "ended";
+        let hang = if hangs { HANG } else { "" };
+        let processes = hangs.then(|| Processes::new(&dir));
+        let yt_dlp = fake(&dir, &format!("{end}{unpack}{hang}"));
+        let (mut worker, events) = worker(&dir, yt_dlp);
+        worker.start(download_track(1, "abc"));
+        if let Some(processes) = processes {
+            processes.wait_until_running();
+        } else {
+            download_result(&events).1.unwrap();
+        }
+
+        worker.finish();
+
+        let used = PathBuf::from(fs::read_to_string(dir.0.join("temporary")).unwrap());
+        // One of its own, so that nothing else is deleted with it.
+        assert_eq!(used.parent(), Some(&*std::env::temp_dir()), "{name}");
+        assert!(!used.exists(), "{name}: {used:?}");
+    }
+}
+
 /// The user can quit before the app handles the end of the download that it cancels.
 #[cfg(target_os = "linux")]
 #[test]
