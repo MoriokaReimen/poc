@@ -3,6 +3,7 @@ name = "poc"
 version = "0.1.0"
 edition = "2024"
 description = "Podcast player for the terminal"
+license = "MIT"
 publish = false
 
 [dependencies]

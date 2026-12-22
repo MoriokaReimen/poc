@@ -1,0 +1,99 @@
+# Podcast on Console
+
+A podcast player for the terminal, written in Rust.
+
+- Subscribe to RSS and Atom feeds, and check them for new episodes
+- Download several episodes at once, and play them with seek, speed (0.5x to 2.0x) and volume; playback resumes where you stopped
+- Make your own lists of episodes and tracks
+- Download tracks and playlists from YouTube Music URLs with `yt-dlp`
+- Delete played files automatically, by age and total size
+- Live waveform, sound meter and download charts
+- Mouse support, three themes, and texts in English, Japanese and Simplified Chinese
+
+## Requirements
+
+- Linux, and a terminal of at least 80x24
+- Rust 1.89 or later, a C compiler and the ALSA development files to build (`libasound2-dev` on Debian and Ubuntu)
+- Optional, for YouTube Music: [`yt-dlp`](https://github.com/yt-dlp/yt-dlp/wiki/Installation) and Deno or Node.js on the `PATH`
+
+## Install and run
+
+In this directory:
+
+```sh
+cargo install --path .
+poc
+```
+
+To run it without installing, use `cargo run --release`.
+
+Press `a` to add a feed URL, `Enter` to open the podcast, and `Enter` on an episode to download and play it.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `1`-`5`, `Tab`, `Shift+Tab` | Change the tab |
+| `j`/`k`, arrows, `PageUp`/`PageDown`, `Home`/`End` | Move the selection |
+| `Enter` | Open, or play (downloads first if needed) |
+| `Esc` | Close or go back |
+| `a` / `x` | Add / remove |
+| `d` | Download |
+| `r` | Check for updates |
+| `Space` | Pause or resume |
+| `h` / `l` | Back 10 s / forward 30 s |
+| `-` / `+`, `m` | Volume, mute |
+| `<` / `>` | Speed |
+| `p` | Add to a list |
+| `J` / `K`, `e` | Move an item in a list, rename a list |
+| `Ctrl+V` | Paste into an input |
+| `?` | Help |
+| `q`, `Ctrl+C` | Quit |
+
+## Configuration
+
+Settings are read from `~/.config/poc/config.toml`. The file is optional; these are the defaults:
+
+```toml
+theme = "scifi"      # "scifi", "dark" or "light"
+language = "auto"    # "auto" (from the locale), "en", "ja" or "zh-CN"
+
+[download]
+parallel = 3         # downloads at the same time, 1 to 10
+
+[update]
+on_startup = true
+interval_minutes = 60    # 0: never check by time
+
+[auto_delete]
+enabled = true
+played_after_days = 7    # 0: never delete by age
+max_total_mb = 5000      # 0: no size limit
+```
+
+Auto-delete is on by default. It only deletes files that were played to the end, and never those of items in a list.
+
+## Files
+
+| Path | Content |
+|---|---|
+| `~/.config/poc/config.toml` | Settings |
+| `~/.local/share/poc/library.json` | Subscriptions, positions and lists |
+| `~/.local/share/poc/media/` | Audio files |
+| `~/.local/state/poc/poc.log` | Error log |
+
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are respected.
+
+## Development
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+The requirements of each feature are in [`specs/`](specs/index.md).
+
+## License
+
+[MIT](LICENSE). Only download content that you have the right to download.
