@@ -13,7 +13,7 @@ use super::ui::{Confirm, Dialog, Ui, guided};
 use crate::library::Item;
 use crate::queue::{DownloadState, progress_gauge, progress_text, size_text};
 use crate::theme::icon;
-use crate::widgets::{clean, list_row, panel, spread, track_row, width};
+use crate::widgets::{clean, list_row, panel, spread, track_row, visible_rows, width};
 use crate::{Action, ItemKey};
 
 impl App {
@@ -113,12 +113,11 @@ impl Ui {
             let text = guided(texts.no_downloads, texts.downloads_guide);
             frame.render_widget(Paragraph::new(text), rows);
         } else {
-            let rows_text = listed.iter().map(|item| {
+            let rows_text = visible_rows(&listed, &self.downloads, rows.height, |item| {
                 let right = self.download_text(core, item).unwrap_or_default();
                 item_row(item, &right, text_width)
             });
-            let list =
-                List::new(rows_text.collect::<Vec<_>>()).highlight_style(Style::new().reversed());
+            let list = List::new(rows_text).highlight_style(Style::new().reversed());
             frame.render_stateful_widget(list, rows, &mut self.downloads);
         }
         let seconds = core.speeds();

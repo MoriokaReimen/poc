@@ -40,6 +40,32 @@ pub(crate) fn list(title: &str, rows: Vec<String>, theme: Theme) -> List<'static
         .highlight_style(Style::new().reversed())
 }
 
+/// Returns a row for each of `items`, for a list that is `height` rows high and drawn with `state`.
+///
+/// Only rows that can be visible are made with `row`, and the others are empty, so that drawing a
+/// long list stays fast. The selected row is always visible (C-5), so all visible rows are less
+/// than `height` rows away from it.
+pub(crate) fn visible_rows<T>(
+    items: impl IntoIterator<Item = T>,
+    state: &ListState,
+    height: u16,
+    row: impl Fn(T) -> String,
+) -> Vec<String> {
+    let items: Vec<T> = items.into_iter().collect();
+    // Drawing the list selects the last item when the selected one is gone.
+    let last = items.len().saturating_sub(1);
+    let selected = state.selected().unwrap_or(0).min(last);
+    let rows = items.into_iter().enumerate();
+    rows.map(|(index, item)| {
+        if index.abs_diff(selected) < height.into() {
+            row(item)
+        } else {
+            String::new()
+        }
+    })
+    .collect()
+}
+
 /// Draws `text` in a dialog of `size` in the center of the screen, over what is already there.
 ///
 /// Returns the area of the text.
@@ -278,7 +304,59 @@ pub(crate) fn select_up_to(list: &mut ListState, index: usize, count: usize) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
+    use ratatui::buffer::Buffer;
+    use ratatui::widgets::StatefulWidget;
+
     use super::*;
+
+    /// Draws a list of `count` items with 5 visible rows, once with every row made and once with
+    /// [`visible_rows`], after each of these selections, and expects the same.
+    fn assert_same_rows(count: usize, selections: &[Option<usize>]) {
+        let area = Rect::new(0, 0, 6, 5);
+        let mut states = [ListState::default(), ListState::default()];
+        for selection in selections {
+            let [all, visible] = states.each_mut().map(|state| {
+                state.select(*selection);
+                state
+            });
+            let rows = visible_rows(0..count, visible, area.height, |i| i.to_string());
+            let mut buffers = [Buffer::empty(area), Buffer::empty(area)];
+            let all_rows = List::new((0..count).map(|i| i.to_string()));
+            StatefulWidget::render(all_rows, area, &mut buffers[0], all);
+            StatefulWidget::render(List::new(rows), area, &mut buffers[1], visible);
+            assert_eq!(buffers[0], buffers[1], "{count} items, {selection:?}");
+        }
+    }
+
+    #[test]
+    fn c_5_every_visible_row_is_made() {
+        let down = (0..40).map(Some);
+        let up = (0..40).rev().map(Some);
+        let jumps = [Some(20), Some(39), Some(0), Some(35), Some(31), None];
+        let selections: Vec<_> = down.chain(up).chain(jumps).collect();
+        assert_same_rows(40, &selections);
+        assert_same_rows(3, &[Some(0), Some(2), None]);
+        assert_same_rows(0, &[Some(0), None]);
+    }
+
+    #[test]
+    fn c_5_rows_are_made_when_the_selected_item_is_gone() {
+        assert_same_rows(40, &[Some(60), Some(usize::MAX)]);
+    }
+
+    #[test]
+    fn rows_far_from_the_selection_are_not_made() {
+        let made = RefCell::new(Vec::new());
+        let state = ListState::default().with_selected(Some(1000));
+        let rows = visible_rows(0..2000, &state, 3, |index| {
+            made.borrow_mut().push(index);
+            String::new()
+        });
+        assert_eq!(rows.len(), 2000);
+        assert_eq!(made.into_inner(), [998, 999, 1000, 1001, 1002]);
+    }
 
     /// Where a list of 40 items with 17 visible rows goes from each start.
     #[test]

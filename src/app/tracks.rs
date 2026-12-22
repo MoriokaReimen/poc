@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use super::App;
 use super::core::Core;
 use super::ui::{Confirm, Dialog, Input, Ui};
-use crate::widgets::{PANEL_MARGIN, clean, list, select_up_to, track_row};
+use crate::widgets::{PANEL_MARGIN, clean, list, select_up_to, track_row, visible_rows};
 use crate::{Action, Track, TrackSource};
 
 impl App {
@@ -77,11 +77,12 @@ impl Ui {
     /// Draws the YouTube Music tab. There must be a track.
     pub(super) fn draw_tracks(&mut self, core: &Core, frame: &mut Frame, area: Rect) {
         let text_width = usize::from(area.width - PANEL_MARGIN);
-        let rows = core.library().tracks.iter().map(|track| {
+        let tracks = &core.library().tracks;
+        let rows = visible_rows(tracks, &self.tracks, area.height, |track| {
             let state = self.state_text(core, &track.item()).unwrap_or_default();
             track_row(&clean(&track.title), &state, text_width)
         });
-        let list = list(self.texts.youtube_music, rows.collect(), self.theme);
+        let list = list(self.texts.youtube_music, rows, self.theme);
         frame.render_stateful_widget(list, area, &mut self.tracks);
     }
 }
