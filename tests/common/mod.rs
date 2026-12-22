@@ -30,11 +30,11 @@ pub const MAIN: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/specs/about-tab/main-80x24.txt"
 ));
-/// `specs/about-tab/help-80x24.txt`, which replaces `specs/easy-controls/help-80x24.txt`, and
-/// with it those of `volume-control` and `feed-subscription`.
+/// `specs/list-search/help-80x24.txt`, which replaces `specs/about-tab/help-80x24.txt`, and with
+/// it those of `easy-controls`, `volume-control` and `feed-subscription`.
 pub const HELP: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/specs/about-tab/help-80x24.txt"
+    "/specs/list-search/help-80x24.txt"
 ));
 
 pub const TAB: Event = press(KeyCode::Tab);
@@ -273,11 +273,11 @@ pub fn rows(buffer: &Buffer) -> Vec<String> {
 }
 
 /// The key names of the help dialog, in order.
-pub const HELP_KEYS: [&str; 19] = [
+pub const HELP_KEYS: [&str; 20] = [
     "1-5", "Tab", "j/k", "Enter", "Esc", "a", "x", "d", "Space", "h/l", "-/+ m", "</>", "p", "J/K",
-    "e", "r", "?", "q", "Ctrl+C",
+    "e", "r", "/", "?", "q", "Ctrl+C",
 ];
-pub const HELP_JA: [&str; 19] = [
+pub const HELP_JA: [&str; 20] = [
     "タブへ移動",
     "次のタブ",
     "下へ/上へ移動",
@@ -294,11 +294,12 @@ pub const HELP_JA: [&str; 19] = [
     "項目を下へ/上へ",
     "リスト名を変更",
     "更新を確認",
+    "検索",
     "ヘルプを開く・閉じる",
     "終了",
     "終了",
 ];
-pub const HELP_ZH_CN: [&str; 19] = [
+pub const HELP_ZH_CN: [&str; 20] = [
     "转到标签页",
     "下一个标签页",
     "向下/向上移动",
@@ -315,15 +316,16 @@ pub const HELP_ZH_CN: [&str; 19] = [
     "下移/上移项目",
     "重命名列表",
     "检查更新",
+    "搜索",
     "打开或关闭帮助",
     "退出",
     "退出",
 ];
 
 /// Opens help on the start screen with `config` as file content, and checks the whole dialog:
-/// columns 16 to 65 of rows 2 to 22.
+/// columns 16 to 65 of rows 2 to 23.
 #[track_caller]
-pub fn assert_help(config: &str, title: &str, descriptions: [&str; 19]) {
+pub fn assert_help(config: &str, title: &str, descriptions: [&str; 20]) {
     let config = Config::parse(config).unwrap();
     let mut tui = Tui::new(80, 24, config, Library::default());
     tui.send(key('?'));
@@ -333,10 +335,10 @@ pub fn assert_help(config: &str, title: &str, descriptions: [&str; 19]) {
         expected.push(panel_row(&format!("{key:<8}{description}"), 50));
     }
     expected.push(format!("╰{}╯", "─".repeat(48)));
-    let dialog: Vec<String> = (2..=22).map(|row| columns(&tui, row, 16, 65)).collect();
+    let dialog: Vec<String> = (2..=23).map(|row| columns(&tui, row, 16, 65)).collect();
     assert_eq!(dialog, expected);
     // A full-width character at column 15 would cover the left border.
-    for y in 1..22 {
+    for y in 1..23 {
         assert_eq!(cells(tui.buffer()[(14, y)].symbol()), 1, "row {}", y + 1);
     }
 }

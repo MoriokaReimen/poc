@@ -5,7 +5,7 @@ use ratatui::layout::Size;
 use crate::text::Texts;
 
 /// The size of the dialog.
-pub(super) const SIZE: Size = Size::new(50, 21);
+pub(super) const SIZE: Size = Size::new(50, 22);
 
 /// Returns the text of the dialog: one row per key, with the descriptions at the same column.
 pub(super) fn text(texts: &Texts) -> String {
@@ -26,6 +26,7 @@ pub(super) fn text(texts: &Texts) -> String {
         ("J/K", texts.move_item),
         ("e", texts.rename_list),
         ("r", texts.check_for_updates),
+        ("/", texts.search),
         ("?", texts.toggle_help),
         ("q", texts.quit),
         ("Ctrl+C", texts.quit),

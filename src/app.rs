@@ -11,6 +11,7 @@ mod mouse;
 mod notice;
 mod player;
 mod podcasts;
+mod search;
 mod tab;
 mod tracks;
 mod ui;
@@ -188,6 +189,7 @@ impl App {
             }
             Some(Dialog::Input(..)) => return self.handle_input_key(code),
             Some(Dialog::ChooseList { .. }) => return self.handle_choice_key(code),
+            Some(Dialog::Search { .. }) => self.handle_search_key(code),
             Some(Dialog::Confirm(_)) => return self.handle_confirmation_key(code),
             None => return self.handle_main_key(code),
         }
@@ -245,6 +247,7 @@ impl App {
         }
         match code {
             KeyCode::Char('?') => self.ui.dialog = Some(Dialog::Help),
+            KeyCode::Char('/') => self.ui.open_search(&self.core),
             KeyCode::Tab => self.ui.tab = self.ui.tab.next(),
             KeyCode::BackTab => self.ui.tab = self.ui.tab.previous(),
             KeyCode::Char('r') => return self.core.start_check(true),
@@ -443,15 +446,15 @@ mod tests {
 
     #[test]
     fn fr_5_help_is_centered_on_a_larger_terminal() {
-        let mut app = App::new(Size::new(100, 31), dark(), Library::default());
+        let mut app = App::new(Size::new(100, 32), dark(), Library::default());
         assert!(press(&mut app, KeyCode::Char('?')).is_continue());
 
-        let rows = rows(&mut app, 100, 31);
+        let rows = rows(&mut app, 100, 32);
 
-        // The 50x21 dialog has 25 columns and 5 rows free on each side.
+        // The 50x22 dialog has 25 columns and 5 rows free on each side.
         let inside = |row: usize| rows[row - 1].chars().skip(25).take(50).collect::<String>();
         assert_eq!(inside(6), format!("╭ Help {}╮", "─".repeat(42)));
-        assert_eq!(inside(26), format!("╰{}╯", "─".repeat(48)));
+        assert_eq!(inside(27), format!("╰{}╯", "─".repeat(48)));
     }
 
     #[test]

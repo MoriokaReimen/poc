@@ -486,11 +486,12 @@ fn ac_9_help_equals_fixture() {
     ));
     let expected = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/specs/about-tab/help-80x24.txt"
+        "/specs/list-search/help-80x24.txt"
     ));
     assert_eq!(tui.rows(), fixture(expected));
-    // about-tab adds the fifth tab to row 1 and makes `1-4` `1-5` in row 3.
-    assert_fixture_rows_but_5_and_24(&tui, own, &[1, 3]);
+    // about-tab adds the fifth tab to row 1 and makes `1-4` `1-5` in row 3. list-search adds the
+    // key `/` in row 19, which moves the rows below it down by one.
+    assert_fixture_rows_but_5_and_24(&tui, own, &[1, 3, 19, 20, 21, 22, 23]);
     assert_eq!(HELP, expected);
 }
 

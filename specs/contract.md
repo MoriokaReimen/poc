@@ -41,6 +41,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 | `J`, `K` | Move an item down, up inside a my list | `my-list` |
 | `e` | Rename the selected my list | `my-list` |
 | `r` | Check for updates now | `feed-update-check` |
+| `/` | Search in the current list | `list-search` |
 
 - C-2: While a dialog is open, only the keys of that dialog and `Ctrl+C` work. All other keys do nothing.
 - C-3: In a text input, every printable key is text, including `q` and `?`. `Enter` submits and `Esc` cancels.
