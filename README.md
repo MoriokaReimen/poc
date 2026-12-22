@@ -1,3 +1,5 @@
+<img src="asset/icon.jpeg" alt="Podcast on Console icon" width="200">
+
 # Podcast on Console
 
 A podcast player for the terminal, written in Rust.
