@@ -14,6 +14,7 @@ use super::ui::{Confirm, Dialog, Input, Ui, guided};
 use crate::text::Texts;
 use crate::widgets::{
     PANEL_MARGIN, clean, cut, draw_dialog, list, list_row, move_selection, panel, select_up_to,
+    visible_rows,
 };
 use crate::{Action, ItemKey, List, Theme};
 
@@ -190,7 +191,8 @@ impl Ui {
     pub(super) fn draw_lists(&mut self, core: &Core, frame: &mut Frame, area: Rect) {
         let text_width = usize::from(area.width - PANEL_MARGIN);
         let theme = self.theme;
-        let Some(open) = self.selected_list(core).filter(|_| self.items.is_some()) else {
+        let open = self.selected_list(core).zip(self.items.as_ref());
+        let Some((open, selection)) = open else {
             let rows = overview(&core.library().lists, text_width);
             let list = list(self.texts.my_lists, rows, theme);
             frame.render_stateful_widget(list, area, &mut self.lists);
@@ -204,11 +206,11 @@ impl Ui {
             return;
         }
         let items = open.items.iter().filter_map(|key| core.library().item(key));
-        let rows = items.map(|item| {
+        let rows = visible_rows(items, selection, area.height, |item| {
             let state = self.state_text(core, &item).unwrap_or_default();
             item_row(&item, &state, text_width)
         });
-        let list = list(&title, rows.collect(), theme);
+        let list = list(&title, rows, theme);
         if let Some(items) = &mut self.items {
             frame.render_stateful_widget(list, area, items);
         }

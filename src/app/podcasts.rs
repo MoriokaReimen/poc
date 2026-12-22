@@ -9,7 +9,9 @@ use super::App;
 use super::core::Core;
 use super::ui::{Confirm, Dialog, Input, Ui};
 use crate::feed::feed_url;
-use crate::widgets::{PANEL_MARGIN, clean, cut, fit_question, list, list_row, select_up_to};
+use crate::widgets::{
+    PANEL_MARGIN, clean, cut, fit_question, list, list_row, select_up_to, visible_rows,
+};
 use crate::{Action, ItemKey, Podcast};
 
 impl App {
@@ -129,24 +131,25 @@ impl Ui {
         let row =
             |new: bool, title: &str, right: &str| list_row(new, &clean(title), right, text_width);
         let podcast = self.selected_podcast(core);
+        let state = self.episodes.as_ref().unwrap_or(&self.podcasts);
         let (title, rows): (String, Vec<String>) = match podcast.filter(|_| self.episodes.is_some())
         {
             Some(podcast) => {
-                let rows = podcast.episodes.iter().map(|episode| {
+                let rows = visible_rows(&podcast.episodes, state, area.height, |episode| {
                     let date = episode.published.map(|time| time.date_naive().to_string());
                     let state = self.state_text(core, &podcast.item(episode));
                     let right: Vec<String> = state.into_iter().chain(date).collect();
                     row(episode.state.new, &episode.title, &right.join("  "))
                 });
-                (cut(&clean(&podcast.title), text_width), rows.collect())
+                (cut(&clean(&podcast.title), text_width), rows)
             }
             None => {
-                let rows = core.library().podcasts.iter();
-                let rows = rows.map(|p| {
+                let podcasts = &core.library().podcasts;
+                let rows = visible_rows(podcasts, state, area.height, |p| {
                     let new = p.episodes.iter().any(|e| e.state.new);
                     row(new, &p.title, &p.episodes.len().to_string())
                 });
-                (self.texts.podcasts.to_owned(), rows.collect())
+                (self.texts.podcasts.to_owned(), rows)
             }
         };
         let list = list(&title, rows, self.theme);

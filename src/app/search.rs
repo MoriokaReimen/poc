@@ -12,7 +12,7 @@ use super::core::Core;
 use super::tab::Tab;
 use super::ui::{Dialog, Ui};
 use crate::widgets::{
-    PANEL_MARGIN, clean, draw_dialog, end, list_row, move_selection, select_up_to,
+    PANEL_MARGIN, clean, draw_dialog, end, list_row, move_selection, select_up_to, visible_rows,
 };
 
 /// The size of the dialog.
@@ -145,8 +145,9 @@ impl Ui {
         area.height = MATCH_ROWS;
         let selected = selection.selected().unwrap_or(0);
         select_up_to(selection, selected, matches.len());
-        let rows = matches.iter();
-        let rows = rows.map(|(_, title)| list_row(false, &clean(title), "", text_width));
+        let rows = visible_rows(&matches, selection, MATCH_ROWS, |(_, title)| {
+            list_row(false, &clean(title), "", text_width)
+        });
         let rows = Rows::new(rows).highlight_style(Style::new().reversed());
         frame.render_stateful_widget(rows, area, selection);
     }
