@@ -201,7 +201,7 @@ fn ac_3_japanese_tab_bar_leaves_room_for_the_banner() {
 fn ac_4_help_dialog_has_double_lines_and_a_cyan_title() {
     let mut tui = start("theme = \"scifi\"", Library::default());
     tui.send(key('?'));
-    // The 50x21 dialog is at columns 16 to 65 of rows 2 to 22.
+    // The 50x22 dialog is at columns 16 to 65 of rows 2 to 23.
     let inside = |row: usize| {
         tui.rows()[row - 1]
             .chars()
@@ -210,8 +210,8 @@ fn ac_4_help_dialog_has_double_lines_and_a_cyan_title() {
             .collect::<String>()
     };
     assert_eq!(inside(2), format!("╔ Help {}╗", "═".repeat(42)));
-    assert_eq!(inside(22), format!("╚{}╝", "═".repeat(48)));
-    for row in 3..=21 {
+    assert_eq!(inside(23), format!("╚{}╝", "═".repeat(48)));
+    for row in 3..=22 {
         let text = inside(row);
         assert!(
             text.starts_with('║') && text.ends_with('║'),

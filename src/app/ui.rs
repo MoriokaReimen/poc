@@ -62,6 +62,11 @@ pub(super) enum Dialog {
         item: ItemKey,
         selection: ListState,
     },
+    /// Finds an item of the current list by its title. `selection` is the one of the matches.
+    Search {
+        input: String,
+        selection: ListState,
+    },
 }
 
 /// What a confirmation dialog asks.
@@ -92,6 +97,18 @@ pub(super) enum Input {
     Track,
 }
 
+impl Input {
+    /// The title of the dialog that asks for it.
+    fn title(self, texts: &Texts) -> &'static str {
+        match self {
+            Self::Podcast => texts.add_podcast,
+            Self::NewList => texts.new_list,
+            Self::RenameList => texts.rename_list,
+            Self::Track => texts.add_track_url,
+        }
+    }
+}
+
 impl Ui {
     /// Creates the screen as it is at startup, with the Podcasts tab selected.
     pub(super) fn new(size: Size, theme: Theme, texts: &'static Texts) -> Self {
@@ -119,17 +136,26 @@ impl Ui {
     }
 
     /// Adds pasted `text` at the end of the open input, with a space for each line break, tab and
-    /// other control character (url-paste FR-2). Without an open input dialog, it does nothing
-    /// (FR-3). It never submits the input.
+    /// other control character (url-paste FR-2). Without an open input or search dialog, it
+    /// does nothing (FR-3). It never submits the input.
     pub(super) fn paste(&mut self, text: &str) {
-        if let Some(Dialog::Input(_, input)) = &mut self.dialog {
-            input.extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
+        if text.is_empty() {
+            return;
         }
+        let input = match &mut self.dialog {
+            Some(Dialog::Input(_, input)) => input,
+            Some(Dialog::Search { input, selection }) => {
+                selection.select(Some(0));
+                input
+            }
+            _ => return,
+        };
+        input.extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
     }
 
-    /// Whether an input dialog is open, the only dialog that takes pasted text.
+    /// Whether an input or search dialog is open, the only dialogs that take pasted text.
     pub(super) fn is_input_open(&self) -> bool {
-        matches!(self.dialog, Some(Dialog::Input(..)))
+        matches!(self.dialog, Some(Dialog::Input(..) | Dialog::Search { .. }))
     }
 
     /// Draws the whole screen, or only the size message when the terminal is too small.
@@ -260,19 +286,14 @@ impl Ui {
             None => return,
             Some(Dialog::Help) => (help::SIZE, texts.help, help::text(texts)),
             Some(Dialog::Input(kind, input)) => {
-                let title = match kind {
-                    Input::Podcast => texts.add_podcast,
-                    Input::NewList => texts.new_list,
-                    Input::RenameList => texts.rename_list,
-                    Input::Track => texts.add_track_url,
-                };
                 let text = format!("{}\n{}", end(&clean(input), text_width), texts.input_keys);
-                (DIALOG_SIZE, title, text)
+                (DIALOG_SIZE, kind.title(texts), text)
             }
             Some(Dialog::ChooseList { selection, .. }) => {
                 lists::draw_choice(frame, &core.library().lists, selection, texts, theme);
                 return;
             }
+            Some(Dialog::Search { .. }) => return self.draw_search(core, frame),
             Some(Dialog::Confirm(confirm)) => {
                 let confirm = confirm.clone();
                 let (title, question) = self.confirmation(&confirm, core, text_width);

@@ -40,6 +40,7 @@ Press `a` to add a feed URL, `Enter` to open the podcast, and `Enter` on an epis
 | `a` / `x` | Add / remove |
 | `d` | Download |
 | `r` | Check for updates |
+| `/` | Search in the current list |
 | `Space` | Pause or resume |
 | `h` / `l` | Back 10 s / forward 30 s |
 | `-` / `+`, `m` | Volume, mute |
