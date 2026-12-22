@@ -17,6 +17,13 @@ const LOG: &str = "poc.log";
 /// The directory of the audio files.
 pub(crate) const MEDIA: &str = "media";
 
+/// The characters that a file name in `library.json` must not contain.
+const FORBIDDEN: &[char] = if cfg!(windows) {
+    &['/', '\\', ':']
+} else {
+    &['/']
+};
+
 /// The largest log file that is kept at startup, in bytes.
 const MAX_LOG_SIZE: u64 = 1_000_000;
 
@@ -24,6 +31,7 @@ const MAX_LOG_SIZE: u64 = 1_000_000;
 ///
 /// `xdg` is the value of the `XDG_*` variable and `home` the one of `HOME`; an empty value counts
 /// as not set. `default` is the base directory inside the home directory, such as `.local/share`.
+/// On Windows, `home` is the value of `APPDATA` or `LOCALAPPDATA`, and `default` is empty.
 /// Returns `None` when neither variable is set.
 pub fn app_directory(
     xdg: Option<OsString>,
@@ -56,17 +64,14 @@ impl Paths {
     /// Returns the paths for these values of `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
     /// `XDG_STATE_HOME` and `HOME`, as [`app_directory`] finds the directories. An empty value
     /// counts as not set.
+    #[cfg(unix)]
     pub fn new(
         xdg_config_home: Option<OsString>,
         xdg_data_home: Option<OsString>,
         xdg_state_home: Option<OsString>,
         home: Option<OsString>,
     ) -> Self {
-        let path = |xdg, default, file: &str| {
-            app_directory(xdg, home.clone(), default).map_or_else(String::new, |directory| {
-                directory.join(file).display().to_string()
-            })
-        };
+        let path = |xdg, default, file| shown_path(app_directory(xdg, home.clone(), default), file);
         Self {
             config: path(xdg_config_home, ".config", "config.toml"),
             library: path(xdg_data_home.clone(), ".local/share", LIBRARY),
@@ -74,6 +79,33 @@ impl Paths {
             log: path(xdg_state_home, ".local/state", LOG),
         }
     }
+
+    /// Returns the paths for these values of `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+    /// `XDG_STATE_HOME`, `APPDATA` and `LOCALAPPDATA` (cross-platform FR-2 to FR-4). An empty
+    /// value counts as not set.
+    #[cfg(windows)]
+    pub fn new(
+        xdg_config_home: Option<OsString>,
+        xdg_data_home: Option<OsString>,
+        xdg_state_home: Option<OsString>,
+        app_data: Option<OsString>,
+        local_app_data: Option<OsString>,
+    ) -> Self {
+        let local = |xdg, file| shown_path(app_directory(xdg, local_app_data.clone(), ""), file);
+        Self {
+            config: shown_path(app_directory(xdg_config_home, app_data, ""), "config.toml"),
+            library: local(xdg_data_home.clone(), LIBRARY),
+            media: local(xdg_data_home, MEDIA),
+            log: local(xdg_state_home, LOG),
+        }
+    }
+}
+
+/// The path of `file` in `directory` as text, or an empty text without a directory.
+fn shown_path(directory: Option<PathBuf>, file: &str) -> String {
+    directory.map_or_else(String::new, |directory| {
+        directory.join(file).display().to_string()
+    })
 }
 
 /// The lock of a data directory, which is released when it is dropped.
@@ -96,7 +128,11 @@ impl Drop for DataLock {
 pub fn lock_data(data_dir: &Path) -> Result<DataLock, String> {
     let path = data_dir.join("poc.lock");
     let file = fs::create_dir_all(data_dir)
-        .and_then(|()| File::create(&path))
+        .and_then(|()| {
+            // Not emptied, because Windows may refuse that while another POC has it locked.
+            let mut options = File::options();
+            options.write(true).create(true).truncate(false).open(&path)
+        })
         .map_err(|error| with_path(&path, error))?;
     match file.try_lock() {
         Ok(()) => Ok(DataLock(file)),
@@ -179,9 +215,10 @@ fn is_unfinished(path: &Path) -> bool {
 /// Returns the path of `file` in the directory `media` in `data_dir`.
 ///
 /// Returns `None` when `file` is not a plain file name: when it is empty, contains `/` or is `.`
-/// or `..`. It comes from `library.json`, so it must never lead out of the directory.
+/// or `..`, and on Windows also when it contains `\` or `:`. It comes from `library.json`, so it
+/// must never lead out of the directory.
 fn media_path(data_dir: &Path, file: &str) -> Option<PathBuf> {
-    let is_plain = !matches!(file, "" | "." | "..") && !file.contains('/');
+    let is_plain = !matches!(file, "" | "." | "..") && !file.contains(FORBIDDEN);
     is_plain.then(|| data_dir.join(MEDIA).join(file))
 }
 
@@ -235,6 +272,7 @@ mod tests {
 
     /// The paths for these values of `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
     /// `HOME`.
+    #[cfg(unix)]
     fn paths(
         config: Option<&str>,
         data: Option<&str>,
@@ -245,6 +283,7 @@ mod tests {
         Paths::new(value(config), value(data), value(state), value(home))
     }
 
+    #[cfg(unix)]
     #[test]
     fn about_tab_ac_4_paths_come_from_the_xdg_variables() {
         let expected = Paths {
@@ -260,6 +299,7 @@ mod tests {
         assert_eq!(paths(Some("/c"), Some("/d"), Some("/s"), None), expected);
     }
 
+    #[cfg(unix)]
     #[test]
     fn about_tab_fr_4_paths_default_to_the_home_directory() {
         let expected = Paths {
@@ -273,6 +313,7 @@ mod tests {
         assert_eq!(paths(Some(""), Some(""), Some(""), Some("/h")), expected);
     }
 
+    #[cfg(unix)]
     #[test]
     fn about_tab_fr_4_unknown_directories_give_empty_paths() {
         assert_eq!(paths(None, None, None, None), Paths::default());
@@ -307,6 +348,67 @@ mod tests {
         }
     }
 
+    /// `\` separates directories there, and `C:x` is a file in the current directory of the drive.
+    #[cfg(windows)]
+    #[test]
+    fn cross_platform_fr_6_backslash_and_colon_are_not_allowed() {
+        for file in [
+            r"..\library.json",
+            r"a\b.mp3",
+            r"\",
+            r"1.mp3\",
+            r"C:\x",
+            "C:x",
+            "1.mp3:x",
+            ":",
+        ] {
+            assert_eq!(media_path(Path::new(r"C:\poc"), file), None, "{file:?}");
+        }
+    }
+
+    /// The paths for these values of `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+    /// `APPDATA` and `LOCALAPPDATA`.
+    #[cfg(windows)]
+    fn windows_paths(values: [Option<&str>; 5]) -> Paths {
+        let [config, data, state, app_data, local_app_data] =
+            values.map(|value| value.map(Into::into));
+        Paths::new(config, data, state, app_data, local_app_data)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cross_platform_fr_2_to_fr_4_xdg_variables_come_first() {
+        let expected = Paths {
+            config: r"C:\c\poc\config.toml".to_owned(),
+            library: r"C:\d\poc\library.json".to_owned(),
+            media: r"C:\d\poc\media".to_owned(),
+            log: r"C:\s\poc\poc.log".to_owned(),
+        };
+        let xdg = [Some(r"C:\c"), Some(r"C:\d"), Some(r"C:\s")];
+        let [c, d, s] = xdg;
+        assert_eq!(
+            windows_paths([c, d, s, Some(r"C:\r"), Some(r"C:\l")]),
+            expected
+        );
+        assert_eq!(windows_paths([c, d, s, None, None]), expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cross_platform_fr_2_to_fr_4_empty_variables_count_as_not_set() {
+        let expected = Paths {
+            config: r"C:\r\poc\config.toml".to_owned(),
+            library: r"C:\l\poc\library.json".to_owned(),
+            media: r"C:\l\poc\media".to_owned(),
+            log: r"C:\l\poc\poc.log".to_owned(),
+        };
+        let empty = Some("");
+        let values = [empty, empty, empty, Some(r"C:\r"), Some(r"C:\l")];
+        assert_eq!(windows_paths(values), expected);
+        assert_eq!(windows_paths([None; 5]), Paths::default());
+        assert_eq!(windows_paths([empty; 5]), Paths::default());
+    }
+
     #[test]
     fn c_18_xdg_variable_comes_before_home() {
         let expected = Some(PathBuf::from("/xdg/poc"));
@@ -314,6 +416,7 @@ mod tests {
         assert_eq!(data_dir(Some("/xdg"), None), expected);
     }
 
+    #[cfg(unix)]
     #[test]
     fn c_18_home_is_used_without_the_xdg_variable() {
         let expected = Some(PathBuf::from("/home/me/.local/share/poc"));

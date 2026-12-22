@@ -14,8 +14,8 @@ A podcast player for the terminal, written in Rust.
 
 ## Requirements
 
-- Linux, and a terminal of at least 80x24
-- Rust 1.89 or later, a C compiler and the ALSA development files to build (`libasound2-dev` on Debian and Ubuntu)
+- Linux, macOS or Windows, and a terminal of at least 80x24
+- To build: Rust 1.89 or later and a C compiler, and on Linux the ALSA development files (`libasound2-dev` on Debian and Ubuntu)
 - Optional, for YouTube Music: [`yt-dlp`](https://github.com/yt-dlp/yt-dlp/wiki/Installation) and Deno or Node.js on the `PATH`
 
 ## Install and run
@@ -56,7 +56,7 @@ Press `a` to add a feed URL, `Enter` to open the podcast, and `Enter` on an epis
 
 ## Configuration
 
-Settings are read from `~/.config/poc/config.toml`. The file is optional; these are the defaults:
+Settings are read from `~/.config/poc/config.toml` (on Windows `%APPDATA%\poc\config.toml`). The file is optional; these are the defaults:
 
 ```toml
 theme = "scifi"      # "scifi", "dark" or "light"
@@ -114,6 +114,10 @@ The tools that remove something delete audio files without a dialog in POC, so l
 | `~/.local/share/poc/mcp-token` | Access token for AI clients |
 | `~/.local/state/poc/poc.log` | Error log |
 
+On Windows, text that the terminal pastes arrives as key presses. So paste only while an input is open, and without a line break.
+
+On Windows, the settings are in `%APPDATA%\poc\` and all other files in `%LOCALAPPDATA%\poc\`.
+
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are respected.
 
 ## Development
@@ -122,6 +126,14 @@ The tools that remove something delete audio files without a dialog in POC, so l
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
+```
+
+GitHub Actions runs the tests on Linux, macOS and Windows. Pushing a tag such as `v0.1.0` also publishes a release with the programs for all three.
+
+`asset/icon.ico`, the icon of `poc.exe`, is made from `asset/icon.jpeg`:
+
+```sh
+magick asset/icon.jpeg -define icon:auto-resize=256,128,64,48,32,16 asset/icon.ico
 ```
 
 The requirements of each feature are in [`specs/`](specs/index.md).

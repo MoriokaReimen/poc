@@ -3,7 +3,7 @@ type: Contract
 title: App-wide contract
 description: Keys, screen layout, messages, files and exit codes that every feature follows.
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T07:12:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T13:50:00Z" }
 ---
 
 # App-wide contract
@@ -96,6 +96,8 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 | Log | `~/.local/state/poc/poc.log` | `XDG_STATE_HOME` for `~/.local/state` |
 | MCP access token | `~/.local/share/poc/mcp-token` | `XDG_DATA_HOME` for `~/.local/share` |
 
+On Windows, `%APPDATA%` replaces `~/.config`, and `%LOCALAPPDATA%` replaces `~/.local/share` and `~/.local/state` (`cross-platform`).
+
 - C-19: A file that POC replaces or downloads is written under a temporary name in the same directory, then renamed. An interrupted write never damages the old file or looks finished.
 
 ## Command line and exit
@@ -112,5 +114,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 | 130 | Stopped by the signal SIGINT (`kill -INT`; the key `Ctrl+C` gives 0) |
 | 143 | Stopped by the signal SIGTERM (`kill`) |
 
+The codes 129, 130 and 143 do not exist on Windows, which has no signals (`cross-platform`).
+
 - C-22: An error that ends the program writes one line to stderr: `poc: <message>`. Stdout stays empty.
-- C-23: On every exit, including an error, a panic, SIGHUP, SIGINT or SIGTERM, POC first restores the terminal (normal mode, main screen, visible cursor) and only then writes to stderr. It writes nothing to stdout or stderr while the TUI (text user interface) is active. A panic keeps Rust's own message and exit code 101. A signal writes nothing to stderr. SIGKILL (`kill -9`) cannot be handled, so the terminal stays as it is.
+- C-23: On every exit, including an error, a panic, SIGHUP, SIGINT or SIGTERM, POC first restores the terminal (normal mode, main screen, visible cursor) and only then writes to stderr. It writes nothing to stdout or stderr while the TUI (text user interface) is active. A panic keeps Rust's own message and exit code 101. A signal writes nothing to stderr. SIGKILL (`kill -9`) cannot be handled, so the terminal stays as it is. The same holds on Windows for every end from outside (`cross-platform`).

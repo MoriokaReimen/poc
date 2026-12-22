@@ -33,3 +33,4 @@ description: Requirements for Podcast on Console features and the app-wide contr
 * [URL paste](url-paste/requirement.md) - Paste text into input dialogs from the terminal, the clipboard or the mouse selection.
 * [About tab](about-tab/requirement.md) - Add a fifth tab with the version, file locations, yt-dlp status, a library summary and a chart of listening time.
 * [MCP server](mcp-server/requirement.md) - Let AI clients such as Claude Code and Gemini CLI see and control the running app over a local MCP server.
+* [Cross-platform](cross-platform/requirement.md) - Run POC on Linux, macOS and Windows, and test and release it for all three with GitHub Actions.

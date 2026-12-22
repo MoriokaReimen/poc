@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::ops::ControlFlow;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::{thread, time::Instant};
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use common::{
@@ -33,6 +35,7 @@ const TABS_JA: &str =
 /// Longer than any fake `yt-dlp` takes, and shorter than one that hangs.
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// How soon a stopped `yt-dlp` must have ended.
+#[cfg(target_os = "linux")]
 const STOP_LIMIT: Duration = Duration::from_secs(5);
 
 fn at(text: &str) -> NaiveDateTime {
@@ -343,6 +346,7 @@ fn fr_2_list_keys_do_nothing_in_the_about_tab() {
 
 // AC-4
 
+#[cfg(unix)]
 #[test]
 fn ac_4_rows_6_to_9_show_the_file_locations() {
     let paths = Paths::new(
@@ -383,6 +387,7 @@ fn fr_4_too_long_path_is_cut() {
 // AC-5
 
 /// A fake `yt-dlp` in `dir` that writes its arguments to the file `args` and then does `body`.
+#[cfg(target_os = "linux")]
 fn fake(dir: &TempDir, body: &str) -> YtDlp {
     let path = dir.0.to_str().unwrap();
     let source = dir.0.join("yt-dlp.sh");
@@ -421,6 +426,7 @@ fn check(dir: &TempDir, yt_dlp: YtDlp) -> Result<String, YtDlpVersionError> {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_5_version_is_shown_once_yt_dlp_answered() {
     let dir = TempDir::new("ac_5_version");
@@ -456,6 +462,7 @@ fn ac_5_missing_yt_dlp_is_not_found() {
     assert_eq!(tui.row(10), labeled("yt-dlp", "not found"));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_5_yt_dlp_that_exits_with_1_is_unknown() {
     let dir = TempDir::new("ac_5_exit_1");
@@ -468,6 +475,7 @@ fn ac_5_yt_dlp_that_exits_with_1_is_unknown() {
     assert_eq!(tui.row(10), labeled("yt-dlp", "unknown"));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_5_yt_dlp_without_output_is_unknown() {
     let dir = TempDir::new("fr_5_silent");
@@ -475,6 +483,7 @@ fn fr_5_yt_dlp_without_output_is_unknown() {
     assert_eq!(result, Err(YtDlpVersionError::Unknown));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_5_version_is_the_first_line() {
     let dir = TempDir::new("fr_5_lines");
@@ -482,6 +491,7 @@ fn fr_5_version_is_the_first_line() {
     assert_eq!(result, Ok("2026.12.12".to_owned()));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_5_yt_dlp_that_does_not_answer_in_time_is_unknown() {
     let dir = TempDir::new("fr_5_timeout");
@@ -499,6 +509,7 @@ fn fr_5_yt_dlp_that_does_not_answer_in_time_is_unknown() {
 
 /// The version check runs in the background like a load of titles, and quitting stops it, so
 /// that no process is left.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_5_finish_stops_a_running_check() {
     let dir = TempDir::new("fr_5_finish");
@@ -833,6 +844,7 @@ fn screen_text_japanese_about_tab() {
 }
 
 /// The paths start at column 14 also after the longest Japanese label.
+#[cfg(unix)]
 #[test]
 fn screen_text_japanese_paths_start_at_column_14() {
     let paths = Paths::new(

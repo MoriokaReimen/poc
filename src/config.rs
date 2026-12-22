@@ -10,6 +10,10 @@ use serde::{Deserialize, Deserializer};
 
 use crate::app_directory;
 
+/// The default base directory of the configuration, inside the directory that `HOME` or, on
+/// Windows, `APPDATA` names.
+const CONFIG_HOME: &str = if cfg!(windows) { "" } else { ".config" };
+
 /// The settings of the user.
 ///
 /// [`Config::default`] holds the values that apply when the file or a key is missing.
@@ -251,10 +255,11 @@ impl Config {
 
     /// Returns the full path of the configuration file.
     ///
-    /// The arguments are the values of the environment variables `XDG_CONFIG_HOME` and `HOME`.
+    /// The arguments are the values of the environment variables `XDG_CONFIG_HOME` and `HOME`, or on
+    /// Windows `APPDATA` in place of `HOME`.
     /// An empty value counts as not set. Returns `None` when neither is set.
     pub fn path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-        app_directory(xdg_config_home, home, ".config")
+        app_directory(xdg_config_home, home, CONFIG_HOME)
             .map(|directory| directory.join("config.toml"))
     }
 }
@@ -652,6 +657,7 @@ mod tests {
         assert_eq!(path(Some("/xdg"), None), expected);
     }
 
+    #[cfg(unix)]
     #[test]
     fn fr_1_home_is_used_without_xdg_config_home() {
         let expected = Some(PathBuf::from("/home/me/.config/poc/config.toml"));
@@ -669,5 +675,18 @@ mod tests {
         ] {
             assert_eq!(path(xdg_config_home, home), None);
         }
+    }
+
+    /// The second argument is the value of `APPDATA` there.
+    #[cfg(windows)]
+    #[test]
+    fn cross_platform_fr_2_app_data_is_used_without_xdg_config_home() {
+        let shown = |xdg_config_home, app_data| {
+            let path = path(xdg_config_home, app_data).unwrap();
+            path.display().to_string()
+        };
+        assert_eq!(shown(None, Some(r"C:\r")), r"C:\r\poc\config.toml");
+        assert_eq!(shown(Some(""), Some(r"C:\r")), r"C:\r\poc\config.toml");
+        assert_eq!(shown(Some(r"C:\x"), Some(r"C:\r")), r"C:\x\poc\config.toml");
     }
 }

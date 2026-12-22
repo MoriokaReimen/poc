@@ -3,9 +3,11 @@
 mod common;
 
 use chrono::{DateTime, Utc};
+#[cfg(target_os = "linux")]
+use common::pty::{End, run_in_pty};
 use common::{
-    ENTER, End, HELP, MAIN, SHIFT_TAB, Tui, assert_dialog, cells, columns, episode, fixture, key,
-    list_row, mouse, panel_row, panel_top, podcast, press, run_in_pty, wheel_down, wheel_up,
+    ENTER, HELP, MAIN, SHIFT_TAB, Tui, assert_dialog, cells, columns, episode, fixture, key,
+    list_row, mouse, panel_row, panel_top, podcast, press, wheel_down, wheel_up,
 };
 use poc::{
     Action, Config, DownloadedFile, Event, ItemKey, ItemState, Library, List, PlaybackCommand,
@@ -13,6 +15,7 @@ use poc::{
 };
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 use ratatui::style::Modifier;
+#[cfg(target_os = "linux")]
 use rustix::process::Signal;
 
 const ALPHA: &str = "https://a.example/feed";
@@ -1053,10 +1056,13 @@ fn fr_11_click_works_after_a_resize() {
 
 // The real terminal (FR-9)
 
+#[cfg(target_os = "linux")]
 const MOUSE_ON: [&str; 2] = ["\x1b[?1000h", "\x1b[?1006h"];
+#[cfg(target_os = "linux")]
 const MOUSE_OFF: [&str; 2] = ["\x1b[?1000l", "\x1b[?1006l"];
 
 /// Checks that each mouse mode was turned on and, after the last time, turned off again.
+#[cfg(target_os = "linux")]
 #[track_caller]
 fn assert_mouse_on_then_off(output: &str) {
     for (on, off) in MOUSE_ON.into_iter().zip(MOUSE_OFF) {
@@ -1068,6 +1074,7 @@ fn assert_mouse_on_then_off(output: &str) {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_17_mouse_reporting_is_on_while_poc_runs_and_off_after_q() {
     let (output, status) = run_in_pty("ac_17", End::Key(b'q'));
@@ -1087,6 +1094,7 @@ fn ac_17_mouse_reporting_is_on_while_poc_runs_and_off_after_q() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_9_mouse_reporting_is_off_after_sigterm() {
     let (output, status) = run_in_pty("fr_9_term", End::Signal(Signal::TERM));
@@ -1094,6 +1102,7 @@ fn fr_9_mouse_reporting_is_off_after_sigterm() {
     assert_mouse_on_then_off(&output);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_9_mouse_reporting_is_off_after_sigint() {
     let (output, status) = run_in_pty("fr_9_int", End::Signal(Signal::INT));
@@ -1101,6 +1110,7 @@ fn fr_9_mouse_reporting_is_off_after_sigint() {
     assert_mouse_on_then_off(&output);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_9_mouse_reporting_is_off_after_sighup() {
     let (output, status) = run_in_pty("fr_9_hup", End::Signal(Signal::HUP));
@@ -1109,6 +1119,7 @@ fn fr_9_mouse_reporting_is_off_after_sighup() {
 }
 
 /// `Ctrl+C` is a key in raw mode, and quits with 0 (C-21).
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_9_mouse_reporting_is_off_after_ctrl_c() {
     let (output, status) = run_in_pty("fr_9_ctrl_c", End::Key(3));

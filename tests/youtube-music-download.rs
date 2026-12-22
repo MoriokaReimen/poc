@@ -2,23 +2,36 @@
 
 mod common;
 
-use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::thread;
+#[cfg(unix)]
+use std::fs::File;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
+use std::{fs, io};
+#[cfg(target_os = "linux")]
+use std::{
+    io::{BufRead, BufReader},
+    sync::mpsc::RecvTimeoutError,
+    thread,
+};
+#[cfg(unix)]
+use std::{path::Path, process::Command};
+
+#[cfg(target_os = "linux")]
+use common::CTRL_C;
 
 use common::{
-    BACKSPACE, CTRL_C, ENTER, ESC, TempDir, Tui, assert_dialog, assert_no_dialog, cells, episode,
+    BACKSPACE, ENTER, ESC, TempDir, Tui, assert_dialog, assert_no_dialog, cells, episode,
     file_names, key, marked_row, panel_row, panel_top, podcast, track_row,
 };
 use poc::{
-    Action, App, BackgroundWorker, Config, DownloadError, DownloadedFile, Event, ItemKey,
-    ItemState, Library, List, PlaybackCommand, PlaybackEvent, Screen, Signal, Track, TrackSource,
-    Worker, YtDlp, YtDlpError, load_library, prepare_media, run,
+    Action, BackgroundWorker, Config, DownloadError, DownloadedFile, Event, ItemKey, ItemState,
+    Library, List, PlaybackCommand, PlaybackEvent, Track, TrackSource, Worker, YtDlp, YtDlpError,
+    load_library, prepare_media,
 };
+#[cfg(target_os = "linux")]
+use poc::{App, Screen, Signal, run};
+#[cfg(target_os = "linux")]
 use ratatui::layout::Size;
 
 const FEED: &str = "https://a.example/feed";
@@ -32,11 +45,13 @@ const WATCH: &str = "https://music.youtube.com/watch?v=abc_-123456&list=RDx";
 const PLAYLIST: &str = "https://music.youtube.com/playlist?list=PL_1";
 const NOT_INSTALLED: &str =
     "yt-dlp is not installed, see https://github.com/yt-dlp/yt-dlp/wiki/Installation";
+#[cfg(target_os = "linux")]
 const FORMAT: &str = "ba[ext=m4a][acodec^=mp4a.40.2][audio_channels<=2]";
 
 /// Longer than any step of a fake `yt-dlp` takes, and shorter than one that hangs.
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// How soon a stopped `yt-dlp` must have ended (AC-13).
+#[cfg(target_os = "linux")]
 const STOP_LIMIT: Duration = Duration::from_secs(2);
 
 fn track(id: &str, title: &str) -> Track {
@@ -748,6 +763,7 @@ fn c_13_chinese_texts() {
 ///
 /// It writes its arguments to `$dir/args`, one per line. `$out` is the file name that the template
 /// after `-o` gives. `$part` is the file that the data goes to, as the real program names it.
+#[cfg(target_os = "linux")]
 const FAKE_START: &str = r#"
 printf '%s\n' "$@" > "$dir/args"
 readlink /proc/self/fd/0 > "$dir/stdin"
@@ -773,6 +789,7 @@ finish() {
 /// Runs until it is stopped. Like the real program, it starts another process and leaves more than
 /// one file. Every process holds `$dir/alive` open. The shell handles a signal only between two
 /// commands, so the last ones are short.
+#[cfg(target_os = "linux")]
 const HANG: &str = r#"
 exec 3> "$dir/alive"
 if [ -n "$out" ]; then
@@ -789,9 +806,11 @@ while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 "#;
 
 /// Makes the fake ignore a polite request to end.
+#[cfg(target_os = "linux")]
 const STUBBORN: &str = "trap '' TERM\n";
 
 /// A fake `yt-dlp` that does `body` after [`FAKE_START`].
+#[cfg(target_os = "linux")]
 fn fake(dir: &TempDir, body: &str) -> YtDlp {
     let path = dir.0.to_str().unwrap();
     let source = dir.0.join("yt-dlp.sh");
@@ -816,8 +835,10 @@ fn fake(dir: &TempDir, body: &str) -> YtDlp {
 }
 
 /// The processes of a fake that does [`HANG`].
+#[cfg(target_os = "linux")]
 struct Processes(Receiver<String>);
 
+#[cfg(target_os = "linux")]
 impl Processes {
     /// Must be called before the fake starts.
     fn new(dir: &TempDir) -> Self {
@@ -900,6 +921,7 @@ fn fetch(dir: &TempDir, yt_dlp: YtDlp, track: &str) -> Result<DownloadedFile, Do
 }
 
 /// Loads the titles of `source` with this `yt-dlp`.
+#[cfg(target_os = "linux")]
 #[track_caller]
 fn titles(dir: &TempDir, yt_dlp: YtDlp, source: TrackSource) -> Result<Vec<Track>, YtDlpError> {
     let (mut worker, events) = worker(dir, yt_dlp);
@@ -913,17 +935,20 @@ fn titles(dir: &TempDir, yt_dlp: YtDlp, source: TrackSource) -> Result<Vec<Track
     result
 }
 
+#[cfg(target_os = "linux")]
 fn abc() -> TrackSource {
     TrackSource::Track("abc".to_owned())
 }
 
 /// The arguments that the fake was started with.
+#[cfg(target_os = "linux")]
 fn arguments(dir: &TempDir) -> Vec<String> {
     let arguments = fs::read_to_string(dir.0.join("args")).unwrap();
     arguments.lines().map(str::to_owned).collect()
 }
 
 /// Checks what every call of `yt-dlp` needs, and that the last argument is a URL with this `end`.
+#[cfg(target_os = "linux")]
 #[track_caller]
 fn assert_arguments(dir: &TempDir, end: &str) -> Vec<String> {
     let arguments = arguments(dir);
@@ -943,6 +968,7 @@ fn assert_arguments(dir: &TempDir, end: &str) -> Vec<String> {
     arguments
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_9_arguments_ask_for_stereo_aac() {
     let dir = data("ac_9", &[]);
@@ -957,6 +983,7 @@ fn ac_9_arguments_ask_for_stereo_aac() {
     assert!(template.is_some(), "{arguments:?}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_4_titles_are_loaded_in_the_background() {
     let json = r#"echo '{"_type": "playlist", "entries": [
@@ -976,6 +1003,7 @@ fn fr_4_titles_are_loaded_in_the_background() {
     assert_arguments(&dir, "/watch?v=abc");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_10_finished_file_gets_its_final_name() {
     let dir = data("ac_10", &[]);
@@ -1000,6 +1028,7 @@ fn ac_10_finished_file_gets_its_final_name() {
 
 /// `yt-dlp` replaces `%(id)s` and the like in the file name that it gets. The media directory may
 /// also be gone, which must not look like a missing program.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_7_special_characters_in_the_path_are_kept() {
     let dir = TempDir::new("fr_7_100%(id)s %% x");
@@ -1009,6 +1038,7 @@ fn fr_7_special_characters_in_the_path_are_kept() {
 }
 
 /// The output is larger than the buffer of a pipe, and not valid UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_7_long_or_strange_output_does_not_stop_the_download() {
     let dir = data("fr_7_output", &[]);
@@ -1024,6 +1054,7 @@ finish"#;
     assert_eq!(file_names(&media(&dir)), [file.name]);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_11_last_error_of_yt_dlp_is_the_reason() {
     let dir = data("ac_11", &[]);
@@ -1038,6 +1069,7 @@ fn ac_11_last_error_of_yt_dlp_is_the_reason() {
     assert_eq!(titles(&dir, fake(&dir, fail), abc()), Err(expected));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_11_exit_code_is_the_reason_without_a_message() {
     let dir = data("ac_11_code", &[]);
@@ -1053,6 +1085,7 @@ fn ac_11_exit_code_is_the_reason_without_a_message() {
     assert_status(&tui, "Cannot load u: yt-dlp exited with 3");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_8_success_without_a_result_is_an_error() {
     let dir = data("fr_8", &[]);
@@ -1090,6 +1123,7 @@ fn ac_12_missing_yt_dlp_is_the_reason() {
     assert_eq!(actions, [log(&message)]);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn ac_13_cancel_ends_every_process_and_leaves_no_file() {
     for (name, start) in [("ac_13", ""), ("ac_13_stubborn", STUBBORN)] {
@@ -1113,6 +1147,7 @@ fn ac_13_cancel_ends_every_process_and_leaves_no_file() {
 
 /// The released program unpacks itself to a temporary directory, which it removes when it is asked
 /// to end and leaves behind when it is killed.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_12_yt_dlp_can_clean_up_when_it_is_stopped() {
     let dir = data("fr_12_clean", &[]);
@@ -1128,6 +1163,7 @@ fn fr_12_yt_dlp_can_clean_up_when_it_is_stopped() {
 }
 
 /// The user can quit before the app handles the end of the download that it cancels.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_12_cancel_deletes_a_file_that_has_just_finished() {
     let dir = data("fr_12_finished", &[]);
@@ -1141,6 +1177,7 @@ fn fr_12_cancel_deletes_a_file_that_has_just_finished() {
 }
 
 /// `yt-dlp` may start just when the app ends.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_12_end_right_after_the_start_stops_yt_dlp() {
     for cancel in [true, false] {
@@ -1156,8 +1193,10 @@ fn fr_12_end_right_after_the_start_stops_yt_dlp() {
     }
 }
 
+#[cfg(target_os = "linux")]
 struct FakeScreen;
 
+#[cfg(target_os = "linux")]
 impl Screen for FakeScreen {
     fn draw(&mut self, _app: &mut App) -> io::Result<()> {
         Ok(())
@@ -1170,6 +1209,7 @@ impl Screen for FakeScreen {
 
 /// Runs the app with a real worker until `end`, which comes while `yt-dlp` runs, and checks that
 /// it is stopped.
+#[cfg(target_os = "linux")]
 #[track_caller]
 fn assert_stopped_by(dir: &TempDir, library: Library, keys: Vec<Event>, end: Event, code: u8) {
     let processes = Processes::new(dir);
@@ -1195,6 +1235,7 @@ fn assert_stopped_by(dir: &TempDir, library: Library, keys: Vec<Event>, end: Eve
     processes.assert_ended();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_12_quitting_and_signals_stop_a_download() {
     for (name, end, code) in [
@@ -1210,6 +1251,7 @@ fn fr_12_quitting_and_signals_stop_a_download() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_12_signal_stops_loading_titles() {
     let dir = data("fr_12_load", &[]);
@@ -1221,6 +1263,7 @@ fn fr_12_signal_stops_loading_titles() {
 }
 
 /// After `kill -9` of POC, the files of `yt-dlp` are still there.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_7_start_deletes_every_unfinished_file() {
     let dir = data("fr_7_start", &["other.mp3", "my.party.mp3"]);
@@ -1255,6 +1298,7 @@ fn fr_8_start_forgets_the_missing_file_of_a_track() {
 }
 
 /// A fake that says nothing never lets a test wait for the real limits.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_16_yt_dlp_that_hangs_is_stopped() {
     let short = Duration::from_millis(50);
@@ -1292,6 +1336,7 @@ fn fr_16_yt_dlp_that_hangs_is_stopped() {
 }
 
 /// Prints a playlist with the tracks `1` to `5000`, in about 170 kB.
+#[cfg(target_os = "linux")]
 const LARGE_PLAYLIST: &str = r#"
 printf '{"_type": "playlist", "entries": ['
 seq 5000 | sed 's/.*/{"id": "&", "title": "T&"},/'
@@ -1299,9 +1344,11 @@ echo 'null]}'
 "#;
 
 /// Only reached when a limit that should not matter decides.
+#[cfg(target_os = "linux")]
 const WRONG_LIMIT: Duration = Duration::from_secs(10);
 
 /// The output does not end when `yt-dlp` does, because another process still has it open.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_16_titles_are_used_when_yt_dlp_ends_before_its_output() {
     let dir = data("fr_16_titles", &[]);
@@ -1318,6 +1365,7 @@ fn fr_16_titles_are_used_when_yt_dlp_ends_before_its_output() {
 
 /// The limit on the output of loading titles is none for a download, which prints its progress as
 /// long as it runs.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_16_file_is_used_when_yt_dlp_ends_before_its_output() {
     let dir = data("fr_16_file", &[]);
@@ -1332,6 +1380,7 @@ fn fr_16_file_is_used_when_yt_dlp_ends_before_its_output() {
     assert_eq!(file_names(&media(&dir)), [file.name]);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_4_too_much_output_is_a_failure() {
     let dir = data("fr_4_output", &[]);
@@ -1350,6 +1399,7 @@ fn fr_4_too_much_output_is_a_failure() {
 }
 
 /// `library.json` can hold anything.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_3_invalid_id_never_reaches_the_command_line() {
     let dir = data("fr_3", &[]);
@@ -1362,6 +1412,7 @@ fn fr_3_invalid_id_never_reaches_the_command_line() {
 }
 
 /// The whole way, from the URL to the saved library.
+#[cfg(target_os = "linux")]
 #[test]
 fn fr_5_added_track_is_downloaded_by_the_real_worker() {
     let dir = data("whole", &[]);
@@ -1396,11 +1447,13 @@ fi"#;
 }
 
 /// A library that is larger than the buffer of a pipe.
+#[cfg(unix)]
 fn large_library() -> Library {
     with_tracks(vec![track("a", &"x".repeat(1_000_000))])
 }
 
 /// Starts a save that waits until the returned file is read.
+#[cfg(unix)]
 fn blocked_save(dir: &Path, worker: &mut BackgroundWorker) -> File {
     let pipe = dir.join("library.json.tmp");
     assert!(
@@ -1416,6 +1469,7 @@ fn blocked_save(dir: &Path, worker: &mut BackgroundWorker) -> File {
 }
 
 /// Each save fails here, so each one that is written sends an event.
+#[cfg(unix)]
 #[test]
 fn saver_writes_only_the_newest_of_consecutive_saves() {
     let dir = data("saver", &["e1.mp3"]);
@@ -1447,6 +1501,7 @@ fn saver_writes_only_the_newest_of_consecutive_saves() {
     assert_eq!(events, ["save", "save", "delete", "save"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn saver_writes_the_newest_library() {
     let dir = data("saver_newest", &[]);

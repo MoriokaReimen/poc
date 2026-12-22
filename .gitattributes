@@ -1,0 +1,2 @@
+# Tests compare the fixtures in specs/ exactly, also on Windows.
+* text=auto eol=lf
