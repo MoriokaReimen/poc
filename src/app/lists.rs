@@ -10,7 +10,7 @@ use super::App;
 use super::core::Core;
 use super::downloads::item_row;
 use super::notice::Notice;
-use super::ui::{Dialog, Input, Ui, guided};
+use super::ui::{Confirm, Dialog, Input, Ui, guided};
 use crate::text::Texts;
 use crate::widgets::{
     PANEL_MARGIN, clean, cut, draw_dialog, list, list_row, move_selection, panel, select_up_to,
@@ -39,7 +39,9 @@ impl App {
             (KeyCode::Char('e'), Some(name)) => {
                 self.ui.dialog = Some(Dialog::Input(Input::RenameList, name));
             }
-            (KeyCode::Char('x'), Some(_)) => self.ui.dialog = Some(Dialog::RemoveList),
+            (KeyCode::Char('x'), Some(_)) => {
+                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemoveList))
+            }
             (KeyCode::Enter, Some(_)) => {
                 self.ui.items = Some(ListState::default().with_selected(Some(0)));
             }
@@ -66,7 +68,7 @@ impl App {
                     .map(|list| list.name.clone());
                 return self.handle_item_key(code, item, name);
             }
-            KeyCode::Char('x') => self.ui.dialog = Some(Dialog::RemoveItem),
+            KeyCode::Char('x') => self.ui.dialog = Some(Dialog::Confirm(Confirm::RemoveItem)),
             KeyCode::Char('J') => self.move_item(1),
             KeyCode::Char('K') => self.move_item(-1),
             _ => self.ui.move_selection(&self.core, code),

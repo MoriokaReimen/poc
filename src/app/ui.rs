@@ -55,24 +55,28 @@ pub(super) enum Dialog {
     Help,
     /// Asks for a text, and holds the input.
     Input(Input, String),
-    /// Asks whether to remove the selected podcast.
-    RemovePodcast,
-    /// Asks whether to delete `file`, the one of the item with this title.
-    DeleteFile {
-        title: String,
-        file: String,
-    },
-    /// Asks whether to remove the selected list.
-    RemoveList,
-    /// Asks whether to remove the selected item from the open list.
-    RemoveItem,
-    /// Asks whether to remove the selected track.
-    RemoveTrack,
+    /// Asks a question that `y` confirms.
+    Confirm(Confirm),
     /// Asks to which list `item` is added.
     ChooseList {
         item: ItemKey,
         selection: ListState,
     },
+}
+
+/// What a confirmation dialog asks.
+#[derive(Clone)]
+pub(super) enum Confirm {
+    /// Whether to remove the selected podcast.
+    RemovePodcast,
+    /// Whether to delete `file`, the one of the item with this title.
+    DeleteFile { title: String, file: String },
+    /// Whether to remove the selected list.
+    RemoveList,
+    /// Whether to remove the selected item from the open list.
+    RemoveItem,
+    /// Whether to remove the selected track.
+    RemoveTrack,
 }
 
 /// What an input dialog asks for.
@@ -269,8 +273,9 @@ impl Ui {
                 lists::draw_choice(frame, &core.library().lists, selection, texts, theme);
                 return;
             }
-            Some(_) => {
-                let (title, question) = self.confirmation(core, text_width);
+            Some(Dialog::Confirm(confirm)) => {
+                let confirm = confirm.clone();
+                let (title, question) = self.confirmation(&confirm, core, text_width);
                 let text = format!("{question}\n{}", texts.confirm_keys);
                 (DIALOG_SIZE, title, text)
             }
@@ -278,29 +283,31 @@ impl Ui {
         draw_dialog(frame, size, title, &text, theme);
     }
 
-    /// The title and the question of the open confirmation dialog, at most `max_width` cells wide.
-    fn confirmation(&self, core: &Core, max_width: usize) -> (&'static str, String) {
+    /// The title and the question of the dialog for `confirm`, at most `max_width` cells wide.
+    fn confirmation(
+        &self,
+        confirm: &Confirm,
+        core: &Core,
+        max_width: usize,
+    ) -> (&'static str, String) {
         let texts = self.texts;
         let remove = |title: &str| fit_question(texts.remove_question, title, max_width);
-        match &self.dialog {
-            Some(Dialog::RemovePodcast) => {
-                (texts.remove_podcast, self.remove_question(core, max_width))
-            }
-            Some(Dialog::DeleteFile { title, .. }) => {
+        match confirm {
+            Confirm::RemovePodcast => (texts.remove_podcast, self.remove_question(core, max_width)),
+            Confirm::DeleteFile { title, .. } => {
                 let question = fit_question(texts.delete_question, title, max_width);
                 (texts.delete_file, question)
             }
-            Some(Dialog::RemoveList) => {
+            Confirm::RemoveList => {
                 let name = self.selected_list(core).map_or("", |list| &list.name);
                 (texts.remove_list, remove(name))
             }
-            Some(Dialog::RemoveItem) => {
+            Confirm::RemoveItem => {
                 let item = self.selected_item(core);
                 let title = item.map_or_else(String::new, |item| core.title(&item));
                 (texts.remove_from_list, remove(&title))
             }
-            Some(Dialog::RemoveTrack) => (texts.remove_track, remove(self.selected_title(core))),
-            _ => ("", String::new()),
+            Confirm::RemoveTrack => (texts.remove_track, remove(self.selected_title(core))),
         }
     }
 

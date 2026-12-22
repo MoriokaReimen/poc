@@ -9,7 +9,7 @@ use ratatui::widgets::{List, Paragraph};
 use super::App;
 use super::charts::{sparkline, speed_text, storage_text};
 use super::core::Core;
-use super::ui::{Dialog, Ui, guided};
+use super::ui::{Confirm, Dialog, Ui, guided};
 use crate::library::Item;
 use crate::queue::{DownloadState, progress_gauge, progress_text, size_text};
 use crate::theme::icon;
@@ -46,7 +46,7 @@ impl App {
         };
         let (key, title) = (item.key, item.title.to_owned());
         if let Some(file) = item.state.file.clone() {
-            self.ui.dialog = Some(Dialog::DeleteFile { title, file });
+            self.ui.dialog = Some(Dialog::Confirm(Confirm::DeleteFile { title, file }));
             return Vec::new();
         }
         self.core.cancel(&key)

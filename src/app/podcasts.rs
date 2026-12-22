@@ -7,7 +7,7 @@ use ratatui::widgets::ListState;
 
 use super::App;
 use super::core::Core;
-use super::ui::{Dialog, Input, Ui};
+use super::ui::{Confirm, Dialog, Input, Ui};
 use crate::feed::feed_url;
 use crate::widgets::{PANEL_MARGIN, clean, cut, fit_question, list, list_row, select_up_to};
 use crate::{Action, ItemKey, Podcast};
@@ -23,7 +23,9 @@ impl App {
             KeyCode::Char('a') => {
                 self.ui.dialog = Some(Dialog::Input(Input::Podcast, String::new()))
             }
-            KeyCode::Char('x') if has_podcast => self.ui.dialog = Some(Dialog::RemovePodcast),
+            KeyCode::Char('x') if has_podcast => {
+                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemovePodcast))
+            }
             KeyCode::Enter if has_podcast => {
                 self.ui.episodes = Some(ListState::default().with_selected(Some(0)));
             }
