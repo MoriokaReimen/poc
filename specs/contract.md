@@ -3,7 +3,7 @@ type: Contract
 title: App-wide contract
 description: Keys, screen layout, messages, files and exit codes that every feature follows.
 status: stable
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T12:20:52Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T07:12:00Z" }
 ---
 
 # App-wide contract
@@ -93,6 +93,7 @@ Every feature meets these rules as well as its own `requirement.md`. Rows and co
 | Subscriptions, positions, my lists | `~/.local/share/poc/library.json` | `XDG_DATA_HOME` for `~/.local/share` |
 | Audio files | `~/.local/share/poc/media/` | `XDG_DATA_HOME` for `~/.local/share` |
 | Log | `~/.local/state/poc/poc.log` | `XDG_STATE_HOME` for `~/.local/state` |
+| MCP access token | `~/.local/share/poc/mcp-token` | `XDG_DATA_HOME` for `~/.local/share` |
 
 - C-19: A file that POC replaces or downloads is written under a temporary name in the same directory, then renamed. An interrupted write never damages the old file or looks finished.
 

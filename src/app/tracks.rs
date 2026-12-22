@@ -42,6 +42,11 @@ impl App {
             return self.show_error(move |texts| (texts.invalid_youtube_url)(&url));
         };
         self.ui.dialog = None;
+        self.load_tracks(url, source)
+    }
+
+    /// Starts loading the tracks of `source`, which `url` names.
+    pub(super) fn load_tracks(&mut self, url: &str, source: TrackSource) -> Vec<Action> {
         self.show_loading(url);
         vec![Action::LoadTracks {
             url: url.to_owned(),

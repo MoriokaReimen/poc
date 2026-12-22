@@ -64,6 +64,11 @@ impl App {
         if self.core.notify_if_subscribed(url) {
             return Vec::new();
         }
+        self.load_feed(url)
+    }
+
+    /// Starts loading the feed at `url`, a valid URL that is not in the library.
+    pub(super) fn load_feed(&mut self, url: &str) -> Vec<Action> {
         self.show_loading(url);
         vec![Action::LoadFeed(url.to_owned())]
     }
