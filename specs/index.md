@@ -26,6 +26,7 @@ description: Requirements for Podcast on Console features and the app-wide contr
 * [Sci-fi theme and icons](scifi-theme/requirement.md) - Add a sci-fi theme that becomes the default, and plain Unicode icons for new, downloading and downloaded items.
 * [Volume control](volume-control/requirement.md) - Show the volume as a bar, mute with m, and keep volume and speed after a restart.
 * [Easy controls](easy-controls/requirement.md) - Show the keys of the current view, explain empty tabs, add page keys and mouse support.
+* [List search](list-search/requirement.md) - Find an item of the current list by typing a part of its title.
 * [Charts](charts/requirement.md) - Show a live sound meter in the player, and download speed, download progress and storage use as charts.
 * [Player wave](player-wave/requirement.md) - Show a live waveform of the playing sound in a player panel that grows to a third of the screen while an item is loaded.
 * [URL paste](url-paste/requirement.md) - Paste text into input dialogs from the terminal, the clipboard or the mouse selection.
