@@ -45,3 +45,28 @@ opt-level = 2
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The pseudo-terminal of the test that checks what the program writes to its terminal.
 rustix = { version = "1", default-features = false, features = ["process", "pty", "std", "termios"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Sizes, samples and screen positions are far inside the range of every number type used here.
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+# The library is only for the program and its tests, so callers need no such hints.
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+# Signatures that serde, threads or a common type of match arms ask for.
+needless_pass_by_value = "allow"
+trivially_copy_pass_by_ref = "allow"
+unnecessary_wraps = "allow"
+# The trait of `rmcp` has async methods, also where there is nothing to wait for.
+unused_async_trait_impl = "allow"
+# Only tests do this, where its cost does not matter.
+format_push_string = "allow"
+# Its fix needs a type for the empty array, which is harder to read.
+assert_is_empty = "allow"
+# Mostly wrong here: names that are clear in their context, searches that always end, and names of
+# files that POC itself has made.
+case_sensitive_file_extension_comparisons = "allow"
+maybe_infinite_iter = "allow"
+similar_names = "allow"

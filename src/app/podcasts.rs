@@ -23,10 +23,10 @@ impl App {
         let has_podcast = !self.core.library().podcasts.is_empty();
         match code {
             KeyCode::Char('a') => {
-                self.ui.dialog = Some(Dialog::Input(Input::Podcast, String::new()))
+                self.ui.dialog = Some(Dialog::Input(Input::Podcast, String::new()));
             }
             KeyCode::Char('x') if has_podcast => {
-                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemovePodcast))
+                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemovePodcast));
             }
             KeyCode::Enter if has_podcast => {
                 self.ui.episodes = Some(ListState::default().with_selected(Some(0)));
@@ -132,9 +132,8 @@ impl Ui {
             |new: bool, title: &str, right: &str| list_row(new, &clean(title), right, text_width);
         let podcast = self.selected_podcast(core);
         let state = self.episodes.as_ref().unwrap_or(&self.podcasts);
-        let (title, rows): (String, Vec<String>) = match podcast.filter(|_| self.episodes.is_some())
-        {
-            Some(podcast) => {
+        let (title, rows): (String, Vec<String>) =
+            if let Some(podcast) = podcast.filter(|_| self.episodes.is_some()) {
                 let rows = visible_rows(&podcast.episodes, state, area.height, |episode| {
                     let date = episode.published.map(|time| time.date_naive().to_string());
                     let state = self.state_text(core, &podcast.item(episode));
@@ -142,16 +141,14 @@ impl Ui {
                     row(episode.state.new, &episode.title, &right.join("  "))
                 });
                 (cut(&clean(&podcast.title), text_width), rows)
-            }
-            None => {
+            } else {
                 let podcasts = &core.library().podcasts;
                 let rows = visible_rows(podcasts, state, area.height, |p| {
                     let new = p.episodes.iter().any(|e| e.state.new);
                     row(new, &p.title, &p.episodes.len().to_string())
                 });
                 (self.texts.podcasts.to_owned(), rows)
-            }
-        };
+            };
         let list = list(&title, rows, self.theme);
         let state = self.episodes.as_mut().unwrap_or(&mut self.podcasts);
         frame.render_stateful_widget(list, area, state);

@@ -536,6 +536,7 @@ impl Library {
     /// Returns the content of `library.json` for this library, with `version` 1.
     ///
     /// An episode without a date has no key `published`.
+    #[expect(clippy::missing_panics_doc, reason = "it never panics, see below")]
     pub fn to_json(&self) -> String {
         let content = Content {
             version: VERSION,

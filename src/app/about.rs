@@ -106,9 +106,9 @@ impl Ui {
         let bars = seconds.map(|seconds| bar(seconds, highest));
         let mut lines = vec![(self.texts.listening_chart)(highest / 60)];
         lines.extend((0..4).map(|row| {
-            bars.iter()
+            bars.each_ref()
                 .map(|bar| format!("{0}{0}{0} ", bar[row]))
-                .collect()
+                .concat()
         }));
         let day_row = days.map(|days| days.map(|day| format!(" {} ", day.format("%d"))).concat());
         lines.push(day_row.unwrap_or_default());

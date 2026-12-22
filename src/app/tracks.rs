@@ -22,7 +22,7 @@ impl App {
                 self.ui.dialog = Some(Dialog::Input(Input::Track, String::new()));
             }
             (KeyCode::Char('x'), Some(_)) => {
-                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemoveTrack))
+                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemoveTrack));
             }
             (KeyCode::Enter | KeyCode::Char('d' | 'p'), Some(item)) => {
                 return self.handle_item_key(code, item, None);

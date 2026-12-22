@@ -195,9 +195,10 @@ impl Playback {
 
     /// Returns the next frame for the output, or `None` after the end of the file.
     fn next_frame(&mut self) -> Option<Frame> {
-        let target = match self.paused {
-            true => 0.0,
-            false => f32::from(self.volume) / 100.0,
+        let target = if self.paused {
+            0.0
+        } else {
+            f32::from(self.volume) / 100.0
         };
         self.gain = target.clamp(self.gain - FADE, self.gain + FADE);
         self.report_progress();
@@ -210,7 +211,7 @@ impl Playback {
         }
         self.unreported_frames += 1;
         let (left, right) = frame?;
-        if let Some(levels) = self.meter.push((left + right) / 2.0) {
+        if let Some(levels) = self.meter.push(f32::midpoint(left, right)) {
             let id = self.id;
             (self.report)(PlaybackEvent::SoundLevels {
                 id,

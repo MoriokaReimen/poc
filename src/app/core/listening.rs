@@ -43,7 +43,7 @@ impl Core {
     fn add_listening(&mut self, date: NaiveDate, time: Duration) {
         let total = self.listening.rest + time;
         let seconds = total.as_secs();
-        self.listening.rest = total - Duration::from_secs(seconds);
+        self.listening.rest = total.saturating_sub(Duration::from_secs(seconds));
         if seconds > 0 {
             self.library.add_listening(date, seconds);
         }
@@ -61,7 +61,7 @@ fn split_at_midnight(end: NaiveDateTime, elapsed: Duration) -> (Duration, Durati
         .to_std()
         .unwrap_or(Duration::ZERO);
     let today = elapsed.min(since_midnight);
-    (elapsed - today, today)
+    (elapsed.saturating_sub(today), today)
 }
 
 #[cfg(test)]

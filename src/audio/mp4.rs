@@ -97,6 +97,31 @@ mod tests {
         }
     }
 
+    /// A box whose length is given in 64 bits.
+    fn long_box(name: &[u8; 4], length: u64, content: &[u8]) -> Vec<u8> {
+        [&[0, 0, 0, 1], &name[..], &length.to_be_bytes(), content].concat()
+    }
+
+    /// A `stco` table with 255 entries, which is larger than the files of these tests.
+    const HUGE_TABLE: &[u8] = b"\0\0\0\x10stco\0\0\0\0\0\0\0\xff";
+
+    #[test]
+    fn fr_13_table_behind_or_in_a_box_with_a_64_bit_length_is_found() {
+        let skipped = long_box(b"free", 20, b"free");
+        assert!(check(&skipped));
+        assert!(!check(&[&skipped, HUGE_TABLE].concat()));
+        assert!(!check(&long_box(b"moov", 32, HUGE_TABLE)));
+    }
+
+    /// The length includes the 16 bytes of the head, so a smaller one is damaged.
+    #[test]
+    fn fr_13_too_small_64_bit_length_ends_the_search() {
+        for length in [0, 15] {
+            assert!(check(&long_box(b"moov", length, HUGE_TABLE)), "{length}");
+        }
+        assert!(check(b"\0\0\0\x01moov"));
+    }
+
     #[test]
     fn fr_13_other_files_are_not_refused() {
         for content in [&b""[..], b"text", &[0; 100], &[255; 100]] {

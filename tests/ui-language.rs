@@ -137,12 +137,12 @@ fn ac_4_chinese_tabs() {
 
 #[test]
 fn ac_5_japanese_help() {
-    assert_help(JA, "ヘルプ", HELP_JA);
+    assert_help(JA, "ヘルプ", &HELP_JA);
 }
 
 #[test]
 fn fr_3_chinese_help() {
-    assert_help(ZH_CN, "帮助", HELP_ZH_CN);
+    assert_help(ZH_CN, "帮助", &HELP_ZH_CN);
 }
 
 #[test]

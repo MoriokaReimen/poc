@@ -1042,14 +1042,14 @@ fn fr_7_special_characters_in_the_path_are_kept() {
 #[test]
 fn fr_7_long_or_strange_output_does_not_stop_the_download() {
     let dir = data("fr_7_output", &[]);
-    let body = r#"
+    let body = r"
 for n in 1 2; do
     printf '\377\n'
     printf '\377\n' >&2
     head -c 200000 /dev/zero | tr '\0' x
     head -c 200000 /dev/zero | tr '\0' x >&2
 done
-finish"#;
+finish";
     let file = fetch(&dir, fake(&dir, body), "abc").unwrap();
     assert_eq!(file_names(&media(&dir)), [file.name]);
 }

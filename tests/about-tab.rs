@@ -99,12 +99,12 @@ fn labeled(label: &str, value: &str) -> String {
 /// `5+4k`.
 fn day_row(today: &str) -> String {
     let today = date(today);
-    let days: String = (0..14)
+    let days: Vec<String> = (0..14)
         .rev()
         .map(|back| today - TimeDelta::days(back))
         .map(|day| format!(" {} ", day.format("%d")))
         .collect();
-    panel_row(days.trim_end(), 80)
+    panel_row(days.concat().trim_end(), 80)
 }
 
 /// The library of AC-8 and AC-9: `Alpha` with the downloaded `E1`, at 2.0x, and the listening
