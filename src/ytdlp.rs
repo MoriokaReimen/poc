@@ -6,10 +6,11 @@ mod unix;
 mod windows;
 
 use std::collections::BTreeMap;
+use std::env;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel, sync_channel};
@@ -356,6 +357,34 @@ fn check_limits(cancelled: &AtomicBool, deadline: Instant) -> Result<(), YtDlpEr
     Ok(())
 }
 
+/// A new directory for the temporary files of one `yt-dlp`, which is deleted when it is dropped.
+///
+/// The released program unpacks itself to such files at every start. It leaves them behind when it is
+/// killed, or stopped in any way before it has unpacked them all.
+struct TemporaryDir(PathBuf);
+
+impl TemporaryDir {
+    /// Creates the directory, which only the user can open. On Windows, it gets the access rights of
+    /// the one that it is in.
+    fn new() -> io::Result<Self> {
+        let name = format!("poc-{:016x}", getrandom::u64()?);
+        let path = env::temp_dir().join(name);
+        #[cfg_attr(windows, expect(unused_mut, reason = "only Unix has a mode"))]
+        let mut builder = DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TemporaryDir {
+    fn drop(&mut self) {
+        // There is nowhere to report a failure, and the files do no harm.
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A `yt-dlp` with the processes that it starts. They are a [`Group`] of their own.
 struct Process {
     group: Group,
@@ -363,6 +392,9 @@ struct Process {
     output: Receiver<Vec<u8>>,
     /// The result of [`last_error`], once stderr is closed.
     error: Receiver<String>,
+    /// Kept until the processes have ended. `None` when it could not be created, and then they use
+    /// the directory of the system.
+    _temporary: Option<TemporaryDir>,
 }
 
 impl Process {
@@ -370,6 +402,11 @@ impl Process {
     fn start(mut command: Command) -> Result<Self, YtDlpError> {
         command.stdin(Stdio::null());
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let temporary = TemporaryDir::new().ok();
+        if let Some(TemporaryDir(path)) = &temporary {
+            // The first one is for Unix, the others are for Windows.
+            command.envs(["TMPDIR", "TMP", "TEMP"].map(|variable| (variable, path)));
+        }
         // Locked until the group is in it, so that `stop_every_yt_dlp` misses none.
         let mut running = running();
         let mut group = Group::spawn(command).map_err(|error| match error.kind() {
@@ -395,6 +432,7 @@ impl Process {
             group,
             output,
             error,
+            _temporary: temporary,
         })
     }
 
