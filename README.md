@@ -1,4 +1,4 @@
-<img src="asset/icon.jpeg" alt="Podcast on Console icon" width="200">
+<img src="asset/icon.svg" alt="Podcast on Console icon" width="200">
 
 # Podcast on Console
 
