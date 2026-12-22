@@ -69,8 +69,8 @@ impl Default for YtDlp {
     fn default() -> Self {
         Self {
             program: "yt-dlp".into(),
-            load_timeout: Duration::from_secs(5 * 60),
-            first_output: Duration::from_secs(3 * 60),
+            load_timeout: Duration::from_mins(5),
+            first_output: Duration::from_mins(3),
             silence: Duration::from_secs(30),
             max_output: 64_000_000,
             version_timeout: Duration::from_secs(20),
@@ -275,7 +275,7 @@ fn last_error(stderr: impl Read) -> String {
     let mut add = |output: &[u8]| {
         lines.add(output, |line| {
             if line.starts_with("ERROR:") {
-                error = line.to_owned();
+                line.clone_into(&mut error);
             }
         });
         true

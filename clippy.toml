@@ -1,0 +1,2 @@
+# Names of products, not of code.
+doc-valid-idents = ["GStreamer", "PipeWire", "XWayland", "YouTube", ".."]

@@ -20,12 +20,11 @@ pub(super) fn sparkline(seconds: &[u64; SECONDS]) -> String {
 /// (1 KB is 1,000 bytes, rounded down), otherwise `<n.n> MB/s` (1 MB is 1,000,000 bytes, rounded
 /// down to one decimal).
 pub(super) fn speed_text(bytes_per_second: u64) -> String {
-    match bytes_per_second {
-        0..1_000_000 => format!("{} KB/s", bytes_per_second / 1000),
-        _ => {
-            let tenths = bytes_per_second / 100_000;
-            format!("{}.{} MB/s", tenths / 10, tenths % 10)
-        }
+    if bytes_per_second < 1_000_000 {
+        format!("{} KB/s", bytes_per_second / 1000)
+    } else {
+        let tenths = bytes_per_second / 100_000;
+        format!("{}.{} MB/s", tenths / 10, tenths % 10)
     }
 }
 

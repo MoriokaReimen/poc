@@ -324,7 +324,7 @@ pub const HELP_ZH_CN: [&str; 21] = [
 /// Opens help on the start screen with `config` as file content, and checks the whole dialog:
 /// columns 16 to 65 of rows 1 to 23 (episode-description FR-20).
 #[track_caller]
-pub fn assert_help(config: &str, title: &str, descriptions: [&str; 21]) {
+pub fn assert_help(config: &str, title: &str, descriptions: &[&str; 21]) {
     let config = Config::parse(config).unwrap();
     let mut tui = Tui::new(80, 24, config, Library::default());
     tui.send(key('?'));
@@ -465,7 +465,9 @@ impl TempDir {
         command
             .env("XDG_CONFIG_HOME", self.0.join("config"))
             .env("XDG_DATA_HOME", self.0.join("data"))
-            .env("XDG_STATE_HOME", self.0.join("state"));
+            .env("XDG_STATE_HOME", self.0.join("state"))
+            // `yt-dlp` unpacks itself there, and leaves the files when it is stopped.
+            .env("TMPDIR", &self.0);
         for variable in ["LC_ALL", "LC_MESSAGES", "LANG"] {
             command.env_remove(variable);
         }

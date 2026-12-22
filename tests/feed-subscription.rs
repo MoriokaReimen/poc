@@ -9,6 +9,8 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use common::pty::Pty;
 use common::{
     BACKSPACE, CTRL_C, ENTER, ESC, FakeWorker, HELP, HELP_JA, HELP_ZH_CN, MAIN, TempDir, Tui,
     assert_dialog, assert_help, assert_no_dialog, assert_one_line, columns, episode, file_names,
@@ -724,6 +726,27 @@ fn fr_14_failed_save_is_sent_as_an_event() {
     assert_ne!(reason, "");
 }
 
+/// The user must learn that the last change is lost, although the screen is gone (C-22, C-23).
+#[cfg(target_os = "linux")]
+#[test]
+fn fr_14_failed_save_at_the_end_is_written_to_stderr() {
+    let dir = TempDir::new("fr_14_exit");
+    let mut pty = Pty::start(&dir);
+    pty.wait_for("Quit");
+    // A directory in place of the file makes the rename fail.
+    fs::create_dir_all(dir.data_dir().join("library.json/x")).unwrap();
+    // The new volume is saved.
+    pty.send(b"-q");
+
+    let (output, status) = pty.finish();
+
+    assert_eq!(status.code(), Some(1), "{output:?}");
+    let (_, after) = output.rsplit_once("\x1b[?1049l").unwrap();
+    let message = after.find("poc: ").map(|start| &after[start..]);
+    let message = message.unwrap_or_else(|| panic!("{output:?}"));
+    assert_one_line(message, "poc: Cannot save library: ");
+}
+
 #[test]
 fn fr_4_worker_loads_the_feed_in_the_background() {
     let dir = TempDir::new("fr_4");
@@ -849,8 +872,8 @@ fn ac_16_help_equals_the_fixture() {
 
 #[test]
 fn ac_16_japanese_and_chinese_help() {
-    assert_help("language = \"ja\"", "ヘルプ", HELP_JA);
-    assert_help("language = \"zh-CN\"", "帮助", HELP_ZH_CN);
+    assert_help("language = \"ja\"", "ヘルプ", &HELP_JA);
+    assert_help("language = \"zh-CN\"", "帮助", &HELP_ZH_CN);
 }
 
 #[test]

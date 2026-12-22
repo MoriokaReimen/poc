@@ -164,3 +164,25 @@ impl Iterator for AudioSource {
         Some(left)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stretcher refuses a sample that is not a number. The decoder never gives one, so the test
+    /// puts it into the input.
+    #[test]
+    fn fr_6_file_plays_on_at_normal_speed_when_the_stretcher_fails() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/audio/tone.mp3");
+        let mut source = AudioSource::open(Path::new(path), 20).unwrap();
+        source.input.give_back([[f32::NAN; 2]].into());
+
+        let samples = source.by_ref().count();
+
+        assert_eq!(source.speed, NORMAL_SPEED);
+        assert!(source.ended() && !source.failed());
+        // At 2.0x, the 2 seconds of the file would take 1 second.
+        let seconds = samples as f64 / f64::from(SAMPLE_RATE * u32::from(CHANNELS));
+        assert!((1.8..2.2).contains(&seconds), "{seconds}");
+    }
+}

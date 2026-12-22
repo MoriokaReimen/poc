@@ -509,8 +509,8 @@ fn fr_7_help_in_japanese_and_chinese() {
     assert_eq!(common::HELP_KEYS[10], "-/+ m");
     assert_eq!(common::HELP_JA[10], "音量・ミュート");
     assert_eq!(common::HELP_ZH_CN[10], "音量、静音");
-    assert_help("language = \"ja\"", "ヘルプ", common::HELP_JA);
-    assert_help("language = \"zh-CN\"", "帮助", common::HELP_ZH_CN);
+    assert_help("language = \"ja\"", "ヘルプ", &common::HELP_JA);
+    assert_help("language = \"zh-CN\"", "帮助", &common::HELP_ZH_CN);
 }
 
 /// C-2: `m` does nothing while a dialog is open, and is text in an input (C-3).

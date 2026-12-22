@@ -51,7 +51,7 @@ impl Pty {
         let slave = OpenOptions::new()
             .read(true)
             .write(true)
-            .custom_flags(OFlags::NOCTTY.bits() as i32)
+            .custom_flags(OFlags::NOCTTY.bits().cast_signed())
             .open(path.to_str().unwrap())
             .unwrap();
 

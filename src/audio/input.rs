@@ -211,3 +211,57 @@ fn sanitize(sample: f32) -> f32 {
         0.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TONE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/audio/tone.mp3");
+
+    fn frames(input: &mut Input) -> Vec<Frame> {
+        std::iter::from_fn(|| input.next_frame()).collect()
+    }
+
+    /// The input has already got 0.1 seconds of silence at 24 kHz when the file goes on with the
+    /// 22.05 kHz of the tone. Neither part may lose a frame or be converted with the other rate.
+    #[test]
+    fn fr_9_sample_rate_can_change_between_packets() {
+        let decoder = Decoder::builder().with_data(File::open(TONE).unwrap());
+        let mut converter = Converter::new(24_000).unwrap();
+        let ready = converter.convert(&vec![Frame::default(); 2400]).into();
+        let mut input = Input {
+            decoder: Some(decoder.build().unwrap()),
+            length: None,
+            converter,
+            next_decoded: None,
+            ready,
+            all_read: false,
+        };
+
+        let joined = frames(&mut input);
+
+        let (silence, tone) = joined.split_at(4800);
+        assert!(silence.iter().flatten().all(|sample| *sample == 0.0));
+        assert_eq!(tone, frames(&mut Input::open(Path::new(TONE)).unwrap()));
+        assert!(!input.failed());
+    }
+
+    /// FR-13: no file makes the decoder fail in the same way in every version of the library, so
+    /// the test does what `fill` does then.
+    #[test]
+    fn fr_13_input_ends_after_the_decoded_frames_when_the_decoder_fails() {
+        let mut input = Input::open(Path::new(TONE)).unwrap();
+        let decoded = input.ready.len();
+        assert!(decoded > 0 && !input.failed());
+
+        input.give_up();
+
+        assert!(input.failed());
+        assert_eq!(frames(&mut input).len(), decoded);
+        assert!(input.ended());
+        assert_eq!(
+            input.seek(Duration::ZERO),
+            Err(PlayError::UnsupportedFormat)
+        );
+    }
+}

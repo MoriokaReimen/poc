@@ -31,13 +31,12 @@ impl Converter {
         if !RATES.contains(&rate) {
             return None;
         }
-        let resampler = match rate {
-            SAMPLE_RATE => None,
-            _ => {
-                let (from, to) = (rate as usize, SAMPLE_RATE as usize);
-                let channels = CHANNELS.into();
-                Some(Fft::new(from, to, CHUNK_SIZE, channels, FixedSync::Both).ok()?)
-            }
+        let resampler = if rate == SAMPLE_RATE {
+            None
+        } else {
+            let (from, to) = (rate as usize, SAMPLE_RATE as usize);
+            let channels = CHANNELS.into();
+            Some(Fft::new(from, to, CHUNK_SIZE, channels, FixedSync::Both).ok()?)
         };
         let mut converter = Self {
             rate,

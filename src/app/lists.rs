@@ -41,7 +41,7 @@ impl App {
                 self.ui.dialog = Some(Dialog::Input(Input::RenameList, name));
             }
             (KeyCode::Char('x'), Some(_)) => {
-                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemoveList))
+                self.ui.dialog = Some(Dialog::Confirm(Confirm::RemoveList));
             }
             (KeyCode::Enter, Some(_)) => {
                 self.ui.items = Some(ListState::default().with_selected(Some(0)));

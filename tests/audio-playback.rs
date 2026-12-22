@@ -1160,6 +1160,29 @@ fn fr_6_speed_can_change_while_playing() {
     assert_close(source.position().as_secs_f64(), 2.0, 0.1);
 }
 
+/// The stretcher has read more of the file than it has played, and that part must not get lost.
+#[test]
+fn fr_6_no_sound_is_lost_when_the_speed_changes_from_another_one() {
+    let dir = TempDir::new("fr_6_lost");
+    let path = two_tones(&dir);
+    for (from, to) in [(20, 10), (20, 15), (5, 10)] {
+        let mut source = open(&path, from);
+        let half = sample_count(5.0 / f64::from(from));
+        source.by_ref().take(half).for_each(drop);
+        source.set_speed(to);
+        assert_close(source.position().as_secs_f64(), 0.5, 0.02);
+
+        let rest = render(&mut source);
+
+        let factor = 10.0 / f64::from(to);
+        assert_close(seconds(&rest), 1.5 * factor, 0.03);
+        let (first, second) = rest.split_at(sample_count(0.5 * factor));
+        assert_close(frequency(first, 0), 440.0, 440.0 * 0.03);
+        assert_close(frequency(second, 0), 880.0, 880.0 * 0.03);
+        assert_close(source.position().as_secs_f64(), 2.0, 0.05);
+    }
+}
+
 #[test]
 fn ac_14_file_without_audio_is_an_unsupported_format() {
     let dir = TempDir::new("ac_14");
