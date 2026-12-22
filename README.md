@@ -102,6 +102,8 @@ or for Gemini CLI:
 gemini mcp add --scope user --transport http --header "Authorization: Bearer $(cat ~/.local/share/poc/mcp-token)" poc http://127.0.0.1:7625/mcp
 ```
 
+On Windows, run these in PowerShell with `$(cat $env:LOCALAPPDATA\poc\mcp-token)` in place of `$(cat ~/.local/share/poc/mcp-token)`.
+
 The tools that remove something delete audio files without a dialog in POC, so let the client ask you before it uses them. The About tab shows whether the server runs. To change the port, set `port`, restart POC and add the server to the client again.
 
 ## Files
