@@ -10,6 +10,7 @@ mod listening;
 mod lists;
 mod player;
 mod podcasts;
+mod speeds;
 mod tracks;
 mod updates;
 
@@ -20,8 +21,9 @@ use chrono::NaiveDateTime;
 use self::deletions::Deletions;
 use self::listening::Listening;
 use self::player::Player;
+pub(super) use self::speeds::SECONDS;
+use self::speeds::SpeedHistory;
 use self::updates::Updates;
-use super::charts::{SECONDS, SpeedHistory};
 use super::notice::Notice;
 use crate::queue::{DownloadState, Queue};
 use crate::text::Texts;

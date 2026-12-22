@@ -292,18 +292,15 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fr_11_screen_is_drawn_at_start_and_after_a_resize() {
+    /// Runs the app with `events` and then `q`, and returns the calls of the run loop.
+    fn calls_of(events: impl IntoIterator<Item = Event>) -> Vec<&'static str> {
         let calls = RefCell::new(Vec::new());
         let mut screen = FakeScreen {
             calls: &calls,
             draw_error: None,
         };
-        let mut events = [
-            Event::Terminal(event::Event::Resize(100, 30)),
-            Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
-        ]
-        .into_iter();
+        let quit = Event::Terminal(event::Event::Key(KeyCode::Char('q').into()));
+        let mut events = events.into_iter().chain([quit]);
         let mut err = Vec::new();
 
         let code = run(
@@ -319,109 +316,54 @@ mod tests {
 
         assert_eq!(code, 0);
         assert_eq!(err, b"");
-        assert_eq!(*calls.borrow(), ["draw", "read", "draw", "read", "restore"]);
+        calls.into_inner()
+    }
+
+    #[test]
+    fn fr_11_screen_is_drawn_at_start_and_after_a_resize() {
+        let calls = calls_of([Event::Terminal(event::Event::Resize(100, 30))]);
+
+        assert_eq!(calls, ["draw", "read", "draw", "read", "restore"]);
     }
 
     #[test]
     fn easy_controls_mouse_moves_do_not_redraw() {
-        let calls = RefCell::new(Vec::new());
-        let mut screen = FakeScreen {
-            calls: &calls,
-            draw_error: None,
-        };
         let moved = event::MouseEvent {
             kind: event::MouseEventKind::Moved,
             column: 3,
             row: 3,
             modifiers: event::KeyModifiers::NONE,
         };
-        let mut events = [
-            Event::Terminal(event::Event::Mouse(moved)),
-            Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
-        ]
-        .into_iter();
+        let calls = calls_of([Event::Terminal(event::Event::Mouse(moved))]);
 
-        let code = run(
-            App::new(Size::new(80, 24), Config::default(), Library::default()),
-            &mut screen,
-            &mut IdleWorker,
-            || {
-                calls.borrow_mut().push("read");
-                Ok(events.next().expect("the app reads on after `q`"))
-            },
-            &mut Vec::new(),
-        );
-
-        assert_eq!(code, 0);
-        assert_eq!(*calls.borrow(), ["draw", "read", "read", "restore"]);
+        assert_eq!(calls, ["draw", "read", "read", "restore"]);
     }
 
     /// about-tab FR-10: the local time only sets the date; the tick after it redraws.
     #[test]
     fn about_tab_local_time_does_not_redraw() {
-        let calls = RefCell::new(Vec::new());
-        let mut screen = FakeScreen {
-            calls: &calls,
-            draw_error: None,
-        };
         let time = "2026-12-20T10:00:01".parse().unwrap();
-        let mut events = [
-            Event::LocalTime(time),
-            Event::Tick(Duration::from_secs(1)),
-            Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
-        ]
-        .into_iter();
+        let calls = calls_of([Event::LocalTime(time), Event::Tick(Duration::from_secs(1))]);
 
-        let code = run(
-            App::new(Size::new(80, 24), Config::default(), Library::default()),
-            &mut screen,
-            &mut IdleWorker,
-            || {
-                calls.borrow_mut().push("read");
-                Ok(events.next().expect("the app reads on after `q`"))
-            },
-            &mut Vec::new(),
-        );
-
-        assert_eq!(code, 0);
         let expected = ["draw", "read", "read", "draw", "read", "restore"];
-        assert_eq!(*calls.borrow(), expected);
+        assert_eq!(calls, expected);
     }
 
     /// charts FR-4, FR-7: the sound meter and the speed chart change with these events, so the
     /// screen is drawn after each of them.
     #[test]
     fn charts_ticks_and_sound_levels_redraw() {
-        let calls = RefCell::new(Vec::new());
-        let mut screen = FakeScreen {
-            calls: &calls,
-            draw_error: None,
-        };
-        let mut events = [
+        let calls = calls_of([
             Event::Tick(Duration::from_secs(1)),
             Event::Playback(PlaybackEvent::SoundLevels {
                 id: 0,
                 levels: [0.0; 16],
                 wave: vec![0.0; 1024],
             }),
-            Event::Terminal(event::Event::Key(KeyCode::Char('q').into())),
-        ]
-        .into_iter();
+        ]);
 
-        let code = run(
-            App::new(Size::new(80, 24), Config::default(), Library::default()),
-            &mut screen,
-            &mut IdleWorker,
-            || {
-                calls.borrow_mut().push("read");
-                Ok(events.next().expect("the app reads on after `q`"))
-            },
-            &mut Vec::new(),
-        );
-
-        assert_eq!(code, 0);
         let expected = ["draw", "read", "draw", "read", "draw", "read", "restore"];
-        assert_eq!(*calls.borrow(), expected);
+        assert_eq!(calls, expected);
     }
 
     #[test]

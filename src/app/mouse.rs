@@ -4,12 +4,10 @@
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
-use ratatui::widgets::ListState;
 
 use super::App;
-use super::core::Core;
 use super::tab::Tab;
-use super::ui::{Ui, is_too_small};
+use super::ui::is_too_small;
 use crate::Action;
 
 /// The areas of the last drawn screen that react to clicks. An empty area reacts to none.
@@ -90,44 +88,5 @@ impl App {
         }
         list.select(Some(index));
         Vec::new()
-    }
-}
-
-impl Ui {
-    /// The selection of the list that the content panel shows.
-    fn current_list(&mut self) -> &mut ListState {
-        match self.tab {
-            Tab::Podcasts => self.episodes.as_mut().unwrap_or(&mut self.podcasts),
-            Tab::Lists => self.items.as_mut().unwrap_or(&mut self.lists),
-            Tab::Tracks => &mut self.tracks,
-            // The About tab has no list, and nothing asks for one there.
-            Tab::Downloads | Tab::About => &mut self.downloads,
-        }
-    }
-
-    /// The number of items of the list that the content panel shows.
-    fn current_count(&self, core: &Core) -> usize {
-        match self.tab {
-            Tab::Podcasts => self.podcasts_count(core),
-            Tab::Lists => self.lists_count(core),
-            Tab::Tracks => core.library().tracks.len(),
-            Tab::Downloads | Tab::About => core.listed_downloads().len(),
-        }
-    }
-
-    /// The number of rows of the open episode list, or else of the podcast list.
-    fn podcasts_count(&self, core: &Core) -> usize {
-        match self.episodes {
-            Some(_) => self.selected_podcast(core).map_or(0, |p| p.episodes.len()),
-            None => core.library().podcasts.len(),
-        }
-    }
-
-    /// The number of rows of the open list, or else of the overview of the lists.
-    pub(super) fn lists_count(&self, core: &Core) -> usize {
-        match self.items {
-            Some(_) => self.selected_list(core).map_or(0, |l| l.items.len()),
-            None => core.library().lists.len(),
-        }
     }
 }
