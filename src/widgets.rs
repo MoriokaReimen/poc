@@ -136,6 +136,39 @@ pub(crate) fn cut(text: &str, max_width: usize) -> String {
     symbols[..count_fitting(symbols.iter(), free)].concat() + "…"
 }
 
+/// Returns the rows of `text`, each at most `max_width` cells wide (episode-description FR-18).
+///
+/// `text` has a `\n` between two rows, and an empty row stays one. A row that is too wide goes on
+/// in the next one: from its last space that fits, which is left out, or before or after a
+/// full-width character. A word that is wider than a whole row is broken at the end of the row.
+pub(crate) fn wrap(text: &str, max_width: usize) -> Vec<String> {
+    let rows = text.split('\n');
+    rows.flat_map(|row| wrap_row(row, max_width)).collect()
+}
+
+/// Returns the rows of `text`, which has no line break, as [`wrap`] does.
+fn wrap_row(text: &str, max_width: usize) -> Vec<String> {
+    let span = Span::raw(text);
+    let symbols = graphemes(&span);
+    let mut rest = symbols.as_slice();
+    let mut rows = Vec::new();
+    loop {
+        // At least one, so that it ends.
+        let count = count_fitting(rest.iter(), max_width).max(1);
+        if count >= rest.len() {
+            rows.push(rest.concat());
+            return rows;
+        }
+        let is_break = |index: &usize| {
+            rest[*index] == " " || rest[index - 1..=*index].iter().any(|s| s.cell_width() > 1)
+        };
+        let end = (1..=count).rev().find(is_break).unwrap_or(count);
+        rows.push(rest[..end].concat().trim_end_matches(' ').to_owned());
+        rest = &rest[end..];
+        rest = rest.strip_prefix(&[" "]).unwrap_or(rest);
+    }
+}
+
 /// Returns the question that `question` makes of `title`, a text from outside POC.
 ///
 /// When it is wider than `max_width` cells, only `title` is cut, so that the rest stays visible.
@@ -397,6 +430,57 @@ mod tests {
         assert_eq!(end("abcd", 3), "bcd");
         assert_eq!(end("abcd", 0), "");
         assert_eq!(end("日本語", 4), "本語");
+    }
+
+    #[test]
+    fn episode_description_fr_18_text_without_words_has_no_words() {
+        for text in ["", " "] {
+            assert_eq!(wrap(text, 5).concat().trim(), "", "{text:?}");
+        }
+    }
+
+    #[test]
+    fn episode_description_fr_18_rows_that_fit_are_kept() {
+        assert_eq!(wrap("abcde", 5), ["abcde"]);
+        assert_eq!(wrap("ab cd", 5), ["ab cd"]);
+        assert_eq!(wrap("a\n\nb", 5), ["a", "", "b"]);
+    }
+
+    #[test]
+    fn episode_description_fr_18_row_is_broken_at_a_space() {
+        assert_eq!(wrap("ab cd ef", 5), ["ab cd", "ef"]);
+        assert_eq!(wrap("ab cd ef", 6), ["ab cd", "ef"]);
+        assert_eq!(wrap("ab cdef", 5), ["ab", "cdef"]);
+        assert_eq!(wrap("abcde f", 5), ["abcde", "f"]);
+        assert_eq!(wrap("ab cd ef\ngh", 5), ["ab cd", "ef", "gh"]);
+    }
+
+    #[test]
+    fn episode_description_fr_18_row_is_broken_beside_a_full_width_character() {
+        assert_eq!(wrap("日本語日", 4), ["日本", "語日"]);
+        // The third one would be cut in half (C-11).
+        assert_eq!(wrap("日本語日", 5), ["日本", "語日"]);
+        assert_eq!(wrap("ab 日本 cd", 6), ["ab 日", "本 cd"]);
+        assert_eq!(wrap("abcd日", 5), ["abcd", "日"]);
+        assert_eq!(wrap("日abcd", 5), ["日", "abcd"]);
+        assert_eq!(wrap("日本 語", 4), ["日本", "語"]);
+    }
+
+    #[test]
+    fn episode_description_fr_18_long_word_is_broken_at_the_end_of_the_row() {
+        assert_eq!(wrap("abcdefghijkl", 5), ["abcde", "fghij", "kl"]);
+        assert_eq!(wrap("abcdefg hi", 5), ["abcde", "fg hi"]);
+        assert_eq!(wrap("ab cdefghi", 5), ["ab", "cdefg", "hi"]);
+    }
+
+    /// Several characters that are drawn as one stay together.
+    #[test]
+    fn episode_description_fr_18_joined_characters_are_not_broken() {
+        let family = "👨‍👩‍👧";
+        assert_eq!(
+            wrap(&family.repeat(3), 4),
+            [family.repeat(2), family.to_owned()]
+        );
     }
 
     #[test]

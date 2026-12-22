@@ -42,7 +42,7 @@ impl App {
                 self.core
                     .remove_marks(self.ui.podcasts.selected().unwrap_or(0));
             }
-            KeyCode::Enter | KeyCode::Char('d' | 'p') => {
+            KeyCode::Enter | KeyCode::Char('d' | 'i' | 'p') => {
                 let item = self.ui.selected_episode(&self.core);
                 return item.map_or_else(Vec::new, |item| self.handle_item_key(code, item, None));
             }

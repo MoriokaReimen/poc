@@ -201,7 +201,7 @@ fn ac_3_japanese_tab_bar_leaves_room_for_the_banner() {
 fn ac_4_help_dialog_has_double_lines_and_a_cyan_title() {
     let mut tui = start("theme = \"scifi\"", Library::default());
     tui.send(key('?'));
-    // The 50x22 dialog is at columns 16 to 65 of rows 2 to 23.
+    // The 50x23 dialog is at columns 16 to 65 of rows 1 to 23 (episode-description FR-20).
     let inside = |row: usize| {
         tui.rows()[row - 1]
             .chars()
@@ -209,18 +209,18 @@ fn ac_4_help_dialog_has_double_lines_and_a_cyan_title() {
             .take(50)
             .collect::<String>()
     };
-    assert_eq!(inside(2), format!("╔ Help {}╗", "═".repeat(42)));
+    assert_eq!(inside(1), format!("╔ Help {}╗", "═".repeat(42)));
     assert_eq!(inside(23), format!("╚{}╝", "═".repeat(48)));
-    for row in 3..=22 {
+    for row in 2..=22 {
         let text = inside(row);
         assert!(
             text.starts_with('║') && text.ends_with('║'),
             "row {row}: {text}"
         );
     }
-    assert_colored(tui.buffer(), 18, 2, "Help", CYAN);
-    assert_bold(tui.buffer(), 18, 2, "Help");
-    assert_eq!(cell(tui.buffer(), 16, 2).fg, CYAN);
+    assert_colored(tui.buffer(), 18, 1, "Help", CYAN);
+    assert_bold(tui.buffer(), 18, 1, "Help");
+    assert_eq!(cell(tui.buffer(), 16, 1).fg, CYAN);
 }
 
 /// FR-2: input dialogs have double lines too.

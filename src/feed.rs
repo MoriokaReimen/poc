@@ -1,5 +1,6 @@
 //! Loading feeds: checking the URL, the HTTP request and reading RSS and Atom.
 
+mod html;
 mod xml;
 
 use std::cmp::Reverse;
@@ -57,8 +58,41 @@ pub fn parse_feed(url: &str, content: &[u8]) -> Result<Podcast, LoadError> {
     contain(|| read_podcast(url, content)).unwrap_or(Err(LoadError::NotAFeed))
 }
 
+/// Reads the description of the episode `id` from `content`, the RSS or Atom feed at `url`.
+///
+/// The episode is the first entry with this ID, which is made as [`Episode::id`] says
+/// (episode-description FR-9). The description is `content:encoded` or else `description` in RSS,
+/// and `content` or else `summary` in Atom (FR-10).
+///
+/// Returns plain text (FR-11 to FR-17) with a `\n` between two rows, which are not wrapped yet, or
+/// `None` when there is no such entry or no text in it.
+///
+/// # Errors
+/// Returns [`LoadError::NotAFeed`] when `content` is neither RSS nor Atom.
+pub fn parse_description(url: &str, content: &[u8], id: &str) -> Result<Option<String>, LoadError> {
+    contain(|| read_description(url, content, id)).unwrap_or(Err(LoadError::NotAFeed))
+}
+
+fn read_description(url: &str, content: &[u8], id: &str) -> Result<Option<String>, LoadError> {
+    let (xml, descriptions) = xml::with_descriptions(content).map_err(|_| LoadError::NotAFeed)?;
+    let mut episodes = read_feed(url, &xml)?
+        .entries
+        .into_iter()
+        .filter_map(episode);
+    let index = episodes
+        .find(|episode| episode.id == id)
+        .and_then(|episode| episode.title.parse::<usize>().ok());
+    let found = index.and_then(|index| descriptions.get(index));
+    let mut texts = found
+        .into_iter()
+        .flatten()
+        .map(|html| html::plain_text(html));
+    Ok(texts.find(|text| !text.is_empty()))
+}
+
 fn read_podcast(url: &str, content: &[u8]) -> Result<Podcast, LoadError> {
-    let feed = read_feed(url, content)?;
+    let xml = xml::needed_elements(content).map_err(|_| LoadError::NotAFeed)?;
+    let feed = read_feed(url, &xml)?;
     let mut episodes: Vec<Episode> = feed.entries.into_iter().filter_map(episode).collect();
     if episodes.is_empty() {
         return Err(LoadError::NoAudio);
@@ -74,14 +108,14 @@ fn read_podcast(url: &str, content: &[u8]) -> Result<Podcast, LoadError> {
     })
 }
 
-fn read_feed(url: &str, content: &[u8]) -> Result<Feed, LoadError> {
-    let content = xml::needed_elements(content).map_err(|_| LoadError::NotAFeed)?;
+/// Reads the feed at `url` from `xml`, which holds only the elements that POC needs.
+fn read_feed(url: &str, xml: &[u8]) -> Result<Feed, LoadError> {
     Builder::new()
         .base_uri(Some(url))
         // Keeps a missing ID empty, instead of a hash or a random ID.
         .id_generator(|_, _, _| String::new())
         .build()
-        .parse(content.as_slice())
+        .parse(xml)
         .ok()
         .filter(|feed| feed.feed_type != FeedType::JSON)
         .ok_or(LoadError::NotAFeed)
@@ -147,11 +181,29 @@ fn text_or(text: Option<String>, default: &str) -> String {
 /// [`LoadError::Other`] when the request fails, when it takes longer than `timeout` in total or
 /// when the feed is larger than 20 MB (20,000,000 bytes).
 pub fn load_feed(url: &str, timeout: Duration) -> Result<Podcast, LoadError> {
+    parse_feed(url, &request(url, timeout)?)
+}
+
+/// Requests the feed at `url` and reads the description of the episode `id` with
+/// [`parse_description`]. Blocks until that is done.
+///
+/// # Errors
+/// Returns the errors of [`parse_description`], and those of the request as [`load_feed`] does.
+pub(crate) fn load_description(
+    url: &str,
+    id: &str,
+    timeout: Duration,
+) -> Result<Option<String>, LoadError> {
+    parse_description(url, &request(url, timeout)?, id)
+}
+
+/// Returns the content of the feed at `url`, within the limits of [`load_feed`].
+fn request(url: &str, timeout: Duration) -> Result<Vec<u8>, LoadError> {
     let agent = Agent::config_builder()
         .timeout_global(Some(timeout))
         .build()
         .new_agent();
-    let content = agent
+    agent
         .get(url)
         .call()
         .and_then(|mut response| {
@@ -161,8 +213,7 @@ pub fn load_feed(url: &str, timeout: Duration) -> Result<Podcast, LoadError> {
         .map_err(|error| match error {
             ureq::Error::StatusCode(status) => LoadError::Status(status),
             error => LoadError::Other(error.to_string()),
-        })?;
-    parse_feed(url, &content)
+        })
 }
 
 #[cfg(test)]
@@ -442,5 +493,214 @@ mod tests {
 
         let titles: Vec<&str> = podcast.episodes.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(titles, ["c", "e", "b", "a", "d"]);
+    }
+
+    /// An ID in `library.json` must be found again, so no library may start to replace these
+    /// references, for example by a feature of `quick-xml` for HTML.
+    #[test]
+    fn episode_description_undeclared_references_in_an_id_and_a_title_stay() {
+        let entry = item("<title>B&eacute;</title><guid>g&eacute;</guid>");
+        let feed = rss("<title>A&eacute;</title>", &entry);
+        let podcast = parse(&feed);
+        assert_eq!(podcast.title, "A&eacute;");
+        assert_eq!(podcast.episodes[0].title, "B&eacute;");
+        assert_eq!(podcast.episodes[0].id, "g&eacute;");
+        let feed = feed.replace("</guid>", "</guid><description>C&eacute;</description>");
+        assert_eq!(description(&feed, "g&eacute;").as_deref(), Some("C\u{e9}"));
+    }
+
+    /// The description of the episode `id` in the feed `text`.
+    fn description(text: &str, id: &str) -> Option<String> {
+        parse_description(URL, text.as_bytes(), id).unwrap()
+    }
+
+    /// An RSS feed whose only episode is `e` with `content`.
+    fn rss_entry(content: &str) -> String {
+        rss(
+            "<title>T</title>",
+            &item(&format!("<guid>e</guid>{content}")),
+        )
+        .replace(
+            "<rss ",
+            "<rss xmlns:c=\"http://purl.org/rss/1.0/modules/content/\" ",
+        )
+    }
+
+    /// An Atom feed whose only episode is `e` with `content`.
+    fn atom_entry(content: &str) -> String {
+        format!(
+            "<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>T</title><entry><id>e</id>\
+             <link rel=\"enclosure\" type=\"audio/mpeg\" href=\"https://c.example/1.mp3\"/>\
+             {content}</entry></feed>"
+        )
+    }
+
+    #[test]
+    fn episode_description_fr_9_entry_is_the_first_one_with_the_id() {
+        let entry = |id: &str, text: &str| {
+            item(&format!(
+                "<guid>{id}</guid><description>{text}</description>"
+            ))
+        };
+        let items = [entry("a", "1"), entry(" b ", "2"), entry("a", "3")].concat();
+        let feed = rss("<description>Podcast</description>", &items);
+        assert_eq!(description(&feed, "a").as_deref(), Some("1"));
+        assert_eq!(description(&feed, "b").as_deref(), Some("2"));
+        for id in ["", "c", "A", "Podcast"] {
+            assert_eq!(description(&feed, id), None, "{id:?}");
+        }
+    }
+
+    /// The first entry counts, also when only the second one has a description.
+    #[test]
+    fn episode_description_fr_9_first_entry_without_a_description_counts() {
+        let first = item("<guid>e</guid>");
+        let second = item("<guid>e</guid><description>text</description>");
+        assert_eq!(description(&rss("", &(first + &second)), "e"), None);
+    }
+
+    /// The ID is then the audio URL, and a relative one belongs to the feed URL.
+    #[test]
+    fn episode_description_fr_9_entry_without_an_id_is_found_by_its_audio_url() {
+        let audio = enclosure("/1.mp3", "audio/mpeg");
+        let feed = rss(
+            "",
+            &format!("<item><description>text</description>{audio}</item>"),
+        );
+        let id = &parse(&feed).episodes[0].id;
+        assert_eq!(id, "https://c.example/1.mp3");
+        assert_eq!(description(&feed, id).as_deref(), Some("text"));
+    }
+
+    #[test]
+    fn episode_description_fr_10_rss_uses_the_first_element_with_text() {
+        let description = |content: &str| description(&rss_entry(content), "e");
+        let short = "<description>short</description>";
+        let long = "<c:encoded>long</c:encoded>";
+        assert_eq!(
+            description(&format!("{short}{long}")).as_deref(),
+            Some("long")
+        );
+        assert_eq!(
+            description(&format!("{long}{short}")).as_deref(),
+            Some("long")
+        );
+        for empty in [
+            "",
+            "<c:encoded/>",
+            "<c:encoded> \r\n </c:encoded>",
+            "<c:encoded><![CDATA[<p> </p>]]></c:encoded>",
+            "<c:encoded><![CDATA[<!-- x --><script>y</script>]]></c:encoded>",
+        ] {
+            let both = format!("{empty}{short}");
+            assert_eq!(description(&both).as_deref(), Some("short"), "{empty}");
+            assert_eq!(description(empty), None, "{empty}");
+        }
+        assert_eq!(description("<description/>"), None);
+    }
+
+    #[test]
+    fn episode_description_fr_10_other_descriptions_are_not_used() {
+        let feed = rss_entry("<itunes:summary>wrong</itunes:summary>").replace(
+            "<rss ",
+            "<rss xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\" ",
+        );
+        assert_eq!(description(&feed, "e"), None);
+    }
+
+    #[test]
+    fn episode_description_fr_10_atom_uses_the_first_element_with_text() {
+        let description = |content: &str| description(&atom_entry(content), "e");
+        let summary = "<summary>short</summary>";
+        for content in [
+            "<content>long</content>",
+            "<content type=\"html\">&lt;p&gt;long&lt;/p&gt;</content>",
+            "<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\">\
+             <p>long</p></div></content>",
+        ] {
+            for both in [format!("{summary}{content}"), format!("{content}{summary}")] {
+                assert_eq!(description(&both).as_deref(), Some("long"), "{both}");
+            }
+        }
+        // The feed library rejects a whole feed for an empty text element.
+        for empty in ["", "<content/>", "<content type=\"html\"> </content>"] {
+            let both = format!("{empty}{summary}");
+            assert_eq!(description(&both).as_deref(), Some("short"), "{empty}");
+            assert_eq!(description(&format!("{empty}<summary/>")), None, "{empty}");
+        }
+    }
+
+    #[test]
+    fn episode_description_fr_10_xhtml_keeps_its_tags_and_characters() {
+        let feed = atom_entry(
+            "<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\">\
+             <p>A &amp; <b>B</b></p><ul><li>C</li></ul></div></content>",
+        );
+        assert_eq!(
+            description(&feed, "e").as_deref(),
+            Some("A & B\n\n\u{2022} C")
+        );
+    }
+
+    /// The feed library replaces references twice in Atom when an escaped `<` is left.
+    #[test]
+    fn episode_description_fr_15_atom_references_are_replaced_once() {
+        for content in [
+            "<content type=\"html\">&amp;lt;b&amp;gt;&lt;p&gt;x&lt;/p&gt;</content>",
+            "<content type=\"xhtml\"><div>&lt;b&gt;<p>x</p></div></content>",
+            "<content type=\"xhtml\"><div><![CDATA[<b>]]><p>x</p></div></content>",
+        ] {
+            let text = description(&atom_entry(content), "e");
+            assert_eq!(text.as_deref(), Some("<b>\n\nx"), "{content}");
+        }
+    }
+
+    /// The feed library rejects a whole feed for these types.
+    #[test]
+    fn episode_description_fr_10_unknown_types_do_not_matter() {
+        let feed = atom_entry("<content type=\"x\"/><summary type=\"y\">text</summary>");
+        assert_eq!(description(&feed, "e").as_deref(), Some("text"));
+    }
+
+    #[test]
+    fn episode_description_fr_10_description_of_the_podcast_is_not_used() {
+        let items = item("<guid>e</guid>") + "<description>Podcast</description>";
+        assert_eq!(description(&rss("", &items), "e"), None);
+    }
+
+    /// Markup in CDATA and escaped markup are the same description.
+    #[test]
+    fn episode_description_fr_10_cdata_and_escaped_text_are_equal() {
+        for content in [
+            "<![CDATA[<p>a &amp; b</p>c]]>",
+            "&lt;p&gt;a &amp;amp; b&lt;/p&gt;c",
+        ] {
+            let feed = rss_entry(&format!("<description>{content}</description>"));
+            assert_eq!(
+                description(&feed, "e").as_deref(),
+                Some("a & b\n\nc"),
+                "{content}"
+            );
+        }
+    }
+
+    #[test]
+    fn episode_description_fr_7_other_content_is_not_a_feed() {
+        for content in ["", " \r\n\t", "text", "<html></html>", "{}"] {
+            let result = parse_description(URL, content.as_bytes(), "e");
+            assert_eq!(result, Err(LoadError::NotAFeed), "{content:?}");
+        }
+    }
+
+    /// Subscribing must not depend on elements that only the description needs.
+    #[test]
+    fn episode_description_descriptions_do_not_matter_for_subscribing() {
+        for content in [
+            "<summary/>",
+            "<summary type=\"x\">a</summary>",
+            "<content type=\"x\"/>",
+        ] {
+            assert_eq!(parse(&atom_entry(content)).episodes[0].id, "e", "{content}");
+        }
     }
 }

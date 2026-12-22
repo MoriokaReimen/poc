@@ -20,7 +20,7 @@ impl App {
     /// Handles a key of the Downloads tab while no dialog is open.
     pub(super) fn handle_downloads_key(&mut self, code: KeyCode) -> Vec<Action> {
         match code {
-            KeyCode::Enter | KeyCode::Char('d' | 'p') => self.handle_download_key(code),
+            KeyCode::Enter | KeyCode::Char('d' | 'i' | 'p') => self.handle_download_key(code),
             KeyCode::Char('x') => self.remove_selected_download(),
             _ => {
                 self.ui.move_selection(&self.core, code);

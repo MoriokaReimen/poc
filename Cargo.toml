@@ -10,6 +10,7 @@ publish = false
 chrono = { version = "0.4", default-features = false, features = ["clock", "now", "serde"] }
 feed-rs = "3"
 quick-xml = { version = "0.42", features = ["encoding"] }
+html-escape = "0.3"
 ratatui = "0.30"
 serde_json = { version = "1", features = ["raw_value"] }
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }

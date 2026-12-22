@@ -1805,12 +1805,24 @@ fn fr_23_help_and_new_list_input_stay_open() {
     let mut tui = Tui::with_library(library());
     tui.send(key('?'));
     done(&mut tui, "remove_list", json!({"name": "L2"}));
-    assert_eq!(columns(&tui, 2, 16, 65), panel_top("Help", 50));
+    assert_eq!(columns(&tui, 1, 16, 65), panel_top("Help", 50));
     tui.send(press(KeyCode::Esc));
 
     keys(&mut tui, "2aab");
     done(&mut tui, "remove_list", json!({"name": "L1"}));
     assert_dialog(&tui, "New list", "ab", INPUT_KEYS);
+}
+
+/// The description is about an episode, and no key in it changes something.
+#[test]
+fn fr_23_episode_description_stays_open() {
+    let mut tui = Tui::with_library(library());
+    tui.send(press(KeyCode::Enter));
+    tui.send(key('i'));
+
+    done(&mut tui, "remove_list", json!({"name": "L2"}));
+
+    assert_eq!(columns(&tui, 4, 3, 78), panel_top("E1", 76));
 }
 
 /// The matches follow the change (list-search FR-13), and `Enter` selects what is shown.

@@ -437,6 +437,7 @@ impl App {
             Some(
                 Dialog::Help
                 | Dialog::Search { .. }
+                | Dialog::Description { .. }
                 | Dialog::Input(Input::Podcast | Input::NewList | Input::Track, _),
             )
             | None => {}

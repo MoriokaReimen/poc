@@ -61,7 +61,7 @@ impl App {
             return Vec::new();
         };
         match code {
-            KeyCode::Enter | KeyCode::Char('d' | 'p') => {
+            KeyCode::Enter | KeyCode::Char('d' | 'i' | 'p') => {
                 let name = self
                     .ui
                     .selected_list(&self.core)
