@@ -1,0 +1,24 @@
+ 1 Podcasts │ 2╭ Help ──────────────────────────────────────────╮t
+╭ Podcasts ────│ 1-5     Go to tab                              │──────────────╮
+│ No podcasts y│ Tab     Next tab                               │              │
+│              │ j/k     Move down/up                           │              │
+│ Press a to ad│ Enter   Open or play                           │              │
+│              │ Esc     Close or go back                       │              │
+│              │ a       Add                                    │              │
+│              │ x       Remove                                 │              │
+│              │ d       Download                               │              │
+│              │ Space   Pause or resume                        │              │
+│              │ h/l     Back 10 s/forward 30 s                 │              │
+│              │ -/+ m   Volume, mute                           │              │
+│              │ </>     Speed                                  │              │
+│              │ p       Add to a list                          │              │
+│              │ J/K     Move item down/up                      │              │
+│              │ e       Rename list                            │              │
+│              │ r       Check for updates                      │              │
+│              │ /       Search                                 │              │
+│              │ i       Episode description                    │              │
+╰──────────────│ ?       Open or close help                     │──────────────╯
+╭ Player ──────│ q       Quit                                   │──────────────╮
+│ Nothing is pl│ Ctrl+C  Quit                                   │              │
+╰ ▮▮▮▮▮▮▮▮▮▮ ──╰────────────────────────────────────────────────╯──────────────╯
+ ? Help  q Quit  a Add
