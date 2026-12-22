@@ -9,6 +9,7 @@ use std::io::{self, IsTerminal, Write, stdout};
 use std::mem;
 use std::os::fd::AsFd;
 use std::panic;
+use std::path::Path;
 use std::process::{self, ExitCode};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 use chrono::{Local, Utc};
 use poc::{
     App, BackgroundWorker, Config, Event, Library, Paths, Screen, Signal, app_directory,
-    is_panic_contained, load_library, lock_data, prepare_log, prepare_media, run,
+    is_panic_contained, load_library, lock_data, prepare_log, prepare_media, run, start_mcp,
     stop_every_yt_dlp, write_error,
 };
 use ratatui::DefaultTerminal;
@@ -96,8 +97,19 @@ fn start() -> Result<ExitCode, String> {
     let (sender, events) = channel();
     // The receiver is still there. Auto-delete runs when the app handles this event.
     let _ = sender.send(Ok(Event::Started(Utc::now())));
+    if config.mcp.enabled {
+        serve_mcp(&data_dir, config.mcp.port, &sender);
+    }
     let worker = BackgroundWorker::new(data_dir, state_dir, sender.clone());
     Ok(run_in_terminal(config, library, worker, sender, &events))
+}
+
+/// Starts the MCP server, and sends the app its URL or the reason why it cannot start.
+fn serve_mcp(data_dir: &Path, port: u16, sender: &Sender<io::Result<Event>>) {
+    let result = start_mcp(data_dir, port, sender.clone());
+    let result = result.map_err(|error| error.to_string());
+    // The receiver is still there.
+    let _ = sender.send(Ok(Event::McpStarted(result)));
 }
 
 /// Reads the configuration file, and returns the error message when that fails.

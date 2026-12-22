@@ -8,6 +8,7 @@ mod downloads;
 mod help;
 mod hints;
 mod lists;
+mod mcp;
 mod mouse;
 mod notice;
 mod player;
@@ -117,12 +118,15 @@ impl App {
         ControlFlow::Break(Vec::new())
     }
 
-    /// Handles the result of background work, and keeps the items selected whose rows it moves.
+    /// Handles the result of background work or a tool call, and keeps the items selected whose
+    /// rows it moves.
     fn handle_result(&mut self, event: Event) -> Vec<Action> {
-        // A check for updates can move the rows of the Downloads tab and of the open episode list.
-        // A download that ends while another tab is open leaves the selection on its row.
+        // A check for updates can move the rows of the Downloads tab and of the open episode list,
+        // and a tool call those of the Downloads tab. A download that ends while another tab is
+        // open leaves the selection on its row.
         let is_check = matches!(event, Event::FeedChecked { .. });
-        let follows = self.ui.tab == Tab::Downloads || is_check;
+        let is_call = matches!(event, Event::ToolCalled(_));
+        let follows = self.ui.tab == Tab::Downloads || is_check || is_call;
         let download = self.ui.selected_download(&self.core);
         let download = download.filter(|_| follows).map(|item| item.key);
         let episode = self.ui.selected_episode(&self.core).filter(|_| is_check);
@@ -136,7 +140,7 @@ impl App {
         actions
     }
 
-    /// Hands `event` to the screen if only the screen needs it, and otherwise to the logic.
+    /// Handles `event` here if it needs the screen, and otherwise hands it to the logic.
     fn apply_result(&mut self, event: Event) -> Vec<Action> {
         match event {
             Event::ClipboardRead(result) => self.clipboard_read(result),
@@ -147,6 +151,8 @@ impl App {
             Event::DescriptionLoaded { url, id, result } => {
                 self.description_loaded(url, id, result)
             }
+            Event::ToolCalled(call) => self.call_tool(call),
+            Event::McpStarted(result) => self.mcp_started(result),
             event => self.core.handle_result(event),
         }
     }
@@ -317,6 +323,16 @@ impl App {
             }
             Err(reason) => self.show_error(move |texts| (texts.cannot_paste)(&reason)),
         }
+    }
+
+    /// Keeps the URL of the MCP server for the About tab, or shows why it does not run (mcp-server
+    /// FR-5, FR-6).
+    fn mcp_started(&mut self, result: Result<String, String>) -> Vec<Action> {
+        let error = result.as_ref().err().cloned();
+        self.ui.about.mcp = Some(result);
+        error.map_or_else(Vec::new, |reason| {
+            self.show_error(move |texts| (texts.cannot_start_mcp)(&reason))
+        })
     }
 
     /// Draws the whole screen, or only the size message when the terminal is too small.

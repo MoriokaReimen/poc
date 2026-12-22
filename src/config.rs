@@ -26,6 +26,33 @@ pub struct Config {
     pub update: UpdateConfig,
     /// The table `[auto_delete]`.
     pub auto_delete: AutoDeleteConfig,
+    /// The table `[mcp]`.
+    pub mcp: McpConfig,
+}
+
+/// The settings of the MCP server.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpConfig {
+    /// The key `enabled`: whether the server runs.
+    pub enabled: bool,
+    /// The key `port`: the port on 127.0.0.1, from 1024 to 65535.
+    #[serde(deserialize_with = "port")]
+    pub port: u16,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 7625,
+        }
+    }
+}
+
+/// Reads [`McpConfig::port`].
+fn port<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    whole_number(deserializer, "port", 1024..=65535)
 }
 
 /// The settings for deleting the files of played items.
@@ -468,6 +495,57 @@ mod tests {
         ] {
             let text = format!("[auto_delete]\nenabled = true\n{key} = {value}\n");
             assert_mistake(&text, 3, &format!("{key} must be {range}"));
+        }
+    }
+
+    /// The table `[mcp]` of the file `text`, as `enabled` and `port`.
+    fn mcp(text: &str) -> (bool, u16) {
+        let McpConfig { enabled, port } = Config::parse(text).unwrap().mcp;
+        (enabled, port)
+    }
+
+    #[test]
+    fn mcp_server_fr_1_defaults_are_off_and_port_7625() {
+        for text in ["", " \r\n\t", "[mcp]", "[mcp]\r\n", "theme = \"light\"\n"] {
+            assert_eq!(mcp(text), (false, 7625), "{text:?}");
+        }
+        let default = McpConfig {
+            enabled: false,
+            port: 7625,
+        };
+        assert_eq!(Config::default().mcp, default);
+        assert_eq!(McpConfig::default(), default);
+    }
+
+    #[test]
+    fn mcp_server_fr_1_one_key_leaves_the_other_at_its_default() {
+        assert_eq!(mcp("[mcp]\nenabled = true"), (true, 7625));
+        assert_eq!(mcp("[mcp]\r\nport = 1024\r\n"), (false, 1024));
+        assert_eq!(mcp("mcp.port = 65535\n"), (false, 65535));
+    }
+
+    #[test]
+    fn mcp_server_ac_1_port_out_of_range_is_a_mistake() {
+        for value in ["-1", "0", "80", "1023", "65536", "9223372036854775807"] {
+            let reason = "port must be 1024 to 65535";
+            assert_mistake(&format!("[mcp]\nport = {value}"), 2, reason);
+            let text = format!("[mcp]\r\nenabled = true\r\nport = {value}\r\n");
+            assert_mistake(&text, 3, reason);
+        }
+    }
+
+    #[test]
+    fn mcp_server_fr_1_wrong_types_and_unknown_keys_are_mistakes() {
+        // The messages belong to the parser.
+        for line in [
+            "port = \"7625\"",
+            "port = 7625.5",
+            "enabled = 1",
+            "prt = 7625",
+        ] {
+            let error = Config::parse(&format!("[mcp]\n{line}\n")).unwrap_err();
+            assert_eq!(error.line, 2, "{line}");
+            assert_ne!(error.reason, "", "{line}");
         }
     }
 

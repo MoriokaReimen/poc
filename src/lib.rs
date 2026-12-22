@@ -10,6 +10,7 @@ mod download;
 mod feed;
 mod files;
 mod library;
+mod mcp;
 mod panics;
 mod queue;
 mod text;
@@ -35,7 +36,7 @@ pub use audio::{
     SAMPLE_RATE, Samples,
 };
 pub use config::{
-    AutoDeleteConfig, Config, ConfigError, DownloadConfig, Language, Theme, UpdateConfig,
+    AutoDeleteConfig, Config, ConfigError, DownloadConfig, Language, McpConfig, Theme, UpdateConfig,
 };
 pub use download::{DownloadError, DownloadedFile, YtDlpError, download};
 pub use feed::{LoadError, load_feed, parse_description, parse_feed};
@@ -44,6 +45,7 @@ pub use files::{
     prepare_media, save_library,
 };
 pub use library::{Episode, ItemKey, ItemState, Library, List, PlayerSettings, Podcast, Track};
+pub use mcp::{ToolCall, start_mcp};
 pub use panics::is_panic_contained;
 pub use worker::{Action, BackgroundWorker, Worker};
 pub use youtube::TrackSource;
@@ -141,6 +143,11 @@ pub enum Event {
     /// [`Action::ReadClipboard`] has ended: the text of the clipboard or primary selection, or the
     /// reason why it cannot be read (url-paste FR-5, FR-6).
     ClipboardRead(Result<String, String>),
+    /// A client of the MCP server calls a tool. The app answers it while it handles this event.
+    ToolCalled(ToolCall),
+    /// The MCP server runs at this URL, or cannot start for this reason (mcp-server FR-5, FR-6).
+    /// It comes once after [`Event::Started`], and only when the server is enabled.
+    McpStarted(Result<String, String>),
 }
 
 /// A signal that ends the app.

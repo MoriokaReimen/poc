@@ -85,6 +85,8 @@ pub(crate) struct Texts {
     pub(crate) cannot_save_library: fn(&str) -> String,
     /// Takes the reason why the clipboard cannot be read (url-paste FR-6).
     pub(crate) cannot_paste: fn(&str) -> String,
+    /// Takes the reason why the MCP server cannot start (mcp-server FR-5).
+    pub(crate) cannot_start_mcp: fn(&str) -> String,
     pub(crate) not_a_feed: &'static str,
     pub(crate) no_audio: &'static str,
     pub(crate) queued: &'static str,
@@ -165,6 +167,8 @@ pub(crate) struct Texts {
     pub(crate) checking: &'static str,
     pub(crate) not_found: &'static str,
     pub(crate) unknown: &'static str,
+    /// Instead of the URL of the MCP server when it could not start (mcp-server FR-6).
+    pub(crate) not_running: &'static str,
     /// Takes the numbers of podcasts, episodes, tracks and lists, and the size of the files in MB.
     pub(crate) summary: fn(usize, usize, usize, usize, u64) -> String,
     /// Takes the highest daily listening time of the chart in minutes.
@@ -228,6 +232,7 @@ const EN: Texts = Texts {
     removed: |title| format!("Removed: {title}"),
     cannot_save_library: |reason| format!("Cannot save library: {reason}"),
     cannot_paste: |reason| format!("Cannot paste: {reason}"),
+    cannot_start_mcp: |reason| format!("Cannot start MCP server: {reason}"),
     not_a_feed: "not an RSS or Atom feed",
     no_audio: "no audio episodes",
     queued: "queued",
@@ -281,6 +286,7 @@ const EN: Texts = Texts {
     checking: "checking…",
     not_found: "not found",
     unknown: "unknown",
+    not_running: "not running",
     summary: |p, e, t, l, mb| {
         format!("Podcasts {p}  Episodes {e}  Tracks {t}  Lists {l}  Files {mb} MB")
     },
@@ -344,6 +350,7 @@ const JA: Texts = Texts {
     removed: |title| format!("削除しました: {title}"),
     cannot_save_library: |reason| format!("ライブラリを保存できません: {reason}"),
     cannot_paste: |reason| format!("貼り付けできません: {reason}"),
+    cannot_start_mcp: |reason| format!("MCPサーバーを起動できません: {reason}"),
     not_a_feed: "RSS/Atomフィードではありません",
     no_audio: "音声のエピソードがありません",
     queued: "待機中",
@@ -399,6 +406,7 @@ const JA: Texts = Texts {
     checking: "確認中…",
     not_found: "見つかりません",
     unknown: "不明",
+    not_running: "停止中",
     summary: |p, e, t, l, mb| {
         format!("ポッドキャスト {p}  エピソード {e}  曲 {t}  リスト {l}  ファイル {mb} MB")
     },
@@ -462,6 +470,7 @@ const ZH_CN: Texts = Texts {
     removed: |title| format!("已删除: {title}"),
     cannot_save_library: |reason| format!("无法保存资料库: {reason}"),
     cannot_paste: |reason| format!("无法粘贴: {reason}"),
+    cannot_start_mcp: |reason| format!("无法启动 MCP 服务器: {reason}"),
     not_a_feed: "不是 RSS 或 Atom 订阅",
     no_audio: "没有音频节目",
     queued: "排队中",
@@ -515,6 +524,7 @@ const ZH_CN: Texts = Texts {
     checking: "检查中…",
     not_found: "未找到",
     unknown: "未知",
+    not_running: "未运行",
     summary: |p, e, t, l, mb| format!("播客 {p}  单集 {e}  曲目 {t}  列表 {l}  文件 {mb} MB"),
     listening_chart: |n| format!("收听时间，最近 14 天 (最多 {n} 分钟)"),
 };

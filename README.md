@@ -71,9 +71,36 @@ interval_minutes = 60    # 0: never check by time
 enabled = true
 played_after_days = 7    # 0: never delete by age
 max_total_mb = 5000      # 0: no size limit
+
+[mcp]
+enabled = false      # true: let AI clients control POC
+port = 7625          # 1024 to 65535
 ```
 
 Auto-delete is on by default. It only deletes files that were played to the end, and never those of items in a list.
+
+## Control it from Claude or Gemini (MCP)
+
+While POC runs, it can serve the [Model Context Protocol](https://modelcontextprotocol.io) on this computer, so that an AI client can browse, play, download, edit your lists and remove things in it. Turn it on in `~/.config/poc/config.toml` and restart POC:
+
+```toml
+[mcp]
+enabled = true
+```
+
+The first start creates an access token. Then add the server to your client, for Claude Code:
+
+```sh
+claude mcp add --transport http --scope user poc http://127.0.0.1:7625/mcp --header "Authorization: Bearer $(cat ~/.local/share/poc/mcp-token)"
+```
+
+or for Gemini CLI:
+
+```sh
+gemini mcp add --scope user --transport http --header "Authorization: Bearer $(cat ~/.local/share/poc/mcp-token)" poc http://127.0.0.1:7625/mcp
+```
+
+The tools that remove something delete audio files without a dialog in POC, so let the client ask you before it uses them. The About tab shows whether the server runs. To change the port, set `port`, restart POC and add the server to the client again.
 
 ## Files
 
@@ -82,6 +109,7 @@ Auto-delete is on by default. It only deletes files that were played to the end,
 | `~/.config/poc/config.toml` | Settings |
 | `~/.local/share/poc/library.json` | Subscriptions, positions and lists |
 | `~/.local/share/poc/media/` | Audio files |
+| `~/.local/share/poc/mcp-token` | Access token for AI clients |
 | `~/.local/state/poc/poc.log` | Error log |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are respected.

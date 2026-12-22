@@ -85,7 +85,7 @@ impl PlayerSettings {
 
 /// `"player"` in `library.json`: the speed as a number such as 1.3, and each value checked on its
 /// own, so that a wrong one gives its default and never stops the library from loading (FR-6).
-mod player_format {
+pub(crate) mod player_format {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::collections::HashMap;
 
@@ -137,13 +137,13 @@ mod player_format {
     }
 
     /// A volume in percent, if `value` is a multiple of 5 from 0 to 100.
-    fn volume(value: &Value) -> Option<u8> {
+    pub(crate) fn volume(value: &Value) -> Option<u8> {
         let volume = value.as_u64().filter(|v| *v <= 100 && v % 5 == 0)?;
         u8::try_from(volume).ok()
     }
 
     /// A speed in tenths, if `value` is a multiple of 0.1 from 0.5 to 2.0.
-    fn speed(value: &Value) -> Option<u8> {
+    pub(crate) fn speed(value: &Value) -> Option<u8> {
         let tenths = value.as_f64()? * 10.0;
         // Tenths such as 1.3 are not exact in binary, so allow for a tiny error.
         let exact = (tenths - tenths.round()).abs() < 1e-6 && (5.0..=20.0).contains(&tenths);

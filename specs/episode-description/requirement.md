@@ -76,6 +76,7 @@ The terminal is 80x24, the theme is `dark` and the app uses an in-memory screen,
 - Overrides `feed-subscription`, Out of Scope, "Showing episode descriptions".
 - `specs/episode-description/help-80x24.txt` replaces the help fixture of `list-search`. The dialog now starts in row 1. Tests that compare the help dialog or its position expect the new row and size.
 - `contract.md` C-1 gets the key `i`.
+- `mcp-server` FR-23: the dialog stays open when a tool changes something.
 
 ## Out of Scope
 - Descriptions of tracks and of podcasts, and `itunes:summary`.
