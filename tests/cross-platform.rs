@@ -38,7 +38,8 @@ mod windows {
     use std::io;
     use std::path::Path;
     use std::sync::mpsc::{Receiver, channel};
-    use std::time::Duration;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use poc::{
         Action, BackgroundWorker, DownloadError, Event, ItemState, Library, Paths, Track, Worker,
@@ -187,6 +188,19 @@ mod windows {
         File::options().write(true).open(path).is_err()
     }
 
+    /// Fails if a process still has its file open after a time much shorter than `ping` runs.
+    ///
+    /// Windows may close the files of an ended process shortly after the job counts it as ended.
+    #[track_caller]
+    fn assert_ended(dir: &TempDir) {
+        let start = Instant::now();
+        while is_alive(dir) {
+            let elapsed = start.elapsed();
+            assert!(elapsed < Duration::from_secs(5), "alive after {elapsed:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Starts a download, and waits until both processes run.
     #[track_caller]
     fn start_download(worker: &mut BackgroundWorker, events: &Receiver<io::Result<Event>>) {
@@ -218,7 +232,7 @@ mod windows {
         worker.start(Action::CancelDownload(1));
 
         download_error(&events);
-        assert!(!is_alive(&dir));
+        assert_ended(&dir);
         worker.finish();
     }
 
@@ -237,7 +251,7 @@ mod windows {
         let error = download_error(&events);
 
         assert_eq!(error, DownloadError::YtDlp(YtDlpError::TimedOut));
-        assert!(!is_alive(&dir));
+        assert_ended(&dir);
         worker.finish();
     }
 
@@ -250,7 +264,7 @@ mod windows {
 
         worker.finish();
 
-        assert!(!is_alive(&dir));
+        assert_ended(&dir);
     }
 
     // AC-8
