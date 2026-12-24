@@ -218,7 +218,7 @@ fn ac_1_key_5_selects_about() {
     let mut tui = start("", Library::default());
     tui.send(key('5'));
     assert_eq!(tui.row(2), panel_top("About", 80));
-    assert_eq!(tui.row(3), panel_row("POC 0.1.0", 80));
+    assert_eq!(tui.row(3), panel_row("POC 0.1.1", 80));
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn ac_3_about_tab_shows_version_description_and_hints() {
     let tui = about(Library::default());
     assert_eq!(tui.row(2), panel_top("About", 80));
     assert!(tui.row(2).starts_with("╭ About ─"));
-    assert_eq!(tui.row(3), panel_row("POC 0.1.0", 80));
+    assert_eq!(tui.row(3), panel_row("POC 0.1.1", 80));
     assert_eq!(tui.row(4), panel_row("Podcast player for the terminal", 80));
     assert_eq!(tui.row(24), " ? Help  q Quit");
 }
@@ -287,7 +287,7 @@ fn fr_3_whole_about_panel_at_the_start() {
     let empty = panel_row("", 80);
     let mut expected = vec![
         panel_top("About", 80),
-        panel_row("POC 0.1.0", 80),
+        panel_row("POC 0.1.1", 80),
         panel_row("Podcast player for the terminal", 80),
         empty.clone(),
         labeled("Config", ""),
@@ -823,7 +823,7 @@ fn screen_text_japanese_about_tab() {
     let mut tui = start("language = \"ja\"", Library::default());
     tui.send(key('5'));
     assert_eq!(tui.row(2), panel_top("情報", 80));
-    assert_eq!(tui.row(3), panel_row("POC 0.1.0", 80));
+    assert_eq!(tui.row(3), panel_row("POC 0.1.1", 80));
     assert_eq!(
         tui.row(4),
         panel_row("ターミナルで使うポッドキャストプレーヤー", 80)
@@ -869,7 +869,7 @@ fn screen_text_chinese_about_tab() {
         " 1 播客 │ 2 我的列表 │ 3 YouTube Music │ 4 下载 │ 5 关于"
     );
     assert_eq!(tui.row(2), panel_top("关于", 80));
-    assert_eq!(tui.row(3), panel_row("POC 0.1.0", 80));
+    assert_eq!(tui.row(3), panel_row("POC 0.1.1", 80));
     assert_eq!(tui.row(4), panel_row("终端播客播放器", 80));
     assert_eq!(tui.row(6), labeled("配置", ""));
     assert_eq!(tui.row(7), labeled("媒体库", ""));

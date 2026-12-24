@@ -19,7 +19,7 @@ A fifth tab tells the user which version of POC runs, where its files are, wheth
 
 ### Content
 The content starts at row 3, column 3. Text that is too wide is cut as in C-12.
-- FR-3: Row 3 is `POC <version>`, where `<version>` is the version of the package (`0.1.0`). Row 4 is the description `Podcast player for the terminal`.
+- FR-3: Row 3 is `POC <version>`, where `<version>` is the version of the package (`0.1.1`). Row 4 is the description `Podcast player for the terminal`.
 - FR-4: Rows 6 to 9 show `Config`, `Library`, `Media` and `Log` from column 3 and the full path of that file or directory (C-18) from column 14.
 - FR-5: Row 10 shows `yt-dlp` from column 3 and from column 14 the first line of the output of `yt-dlp --version`. POC runs it once at startup in the background, with the same program lookup as `youtube-music-download`. Until it answers the text is `checking…`. When the program cannot be started it is `not found`; when it fails or has not answered after 20 seconds it is `unknown`.
 - FR-6: Row 12 is `Podcasts <n>  Episodes <n>  Tracks <n>  Lists <n>  Files <n> MB`: the subscribed podcasts, their episodes, the tracks of the YouTube Music tab, the my lists, and the total size of all downloaded files, rounded up (1 MB is 1,000,000 bytes).
@@ -57,7 +57,7 @@ The terminal is 80x24, the theme is `dark`, the clock is a fake at 2026-12-20T10
 
 - AC-1 (FR-1): When the app starts, then row 1 is ` 1 Podcasts │ 2 My Lists │ 3 YouTube Music │ 4 Downloads │ 5 About` and the whole screen equals `specs/about-tab/main-80x24.txt`. `5` selects About, and `Tab` from Downloads selects About, then Podcasts.
 - AC-2 (FR-1): When the user presses `?`, the screen equals `specs/about-tab/help-80x24.txt`.
-- AC-3 (FR-2, FR-3): Given the About tab, row 2 starts with `╭ About ─`, row 3 is `POC 0.1.0` from column 3, row 4 is `Podcast player for the terminal`, and row 24 is ` ? Help  q Quit`.
+- AC-3 (FR-2, FR-3): Given the About tab, row 2 starts with `╭ About ─`, row 3 is `POC 0.1.1` from column 3, row 4 is `Podcast player for the terminal`, and row 24 is ` ? Help  q Quit`.
 - AC-4 (FR-4): Given `XDG_CONFIG_HOME=/c`, `XDG_DATA_HOME=/d` and `XDG_STATE_HOME=/s`, rows 6 to 9 are `Config` + `/c/poc/config.toml`, `Library` + `/d/poc/library.json`, `Media` + `/d/poc/media`, `Log` + `/s/poc/poc.log`, each path from column 14.
 - AC-5 (FR-5): Given a fake `yt-dlp` that prints `2026.12.12`, row 10 is `yt-dlp` and `2026.12.12` from column 14 once it answered, and `checking…` before. Given no `yt-dlp`, it is `not found`; given one that exits with 1, it is `unknown`.
 - AC-6 (FR-6): Given 2 podcasts with 3 and 4 episodes, 1 track, 2 lists and downloaded files of 1,500,000 bytes in all, row 12 is `Podcasts 2  Episodes 7  Tracks 1  Lists 2  Files 2 MB`.
