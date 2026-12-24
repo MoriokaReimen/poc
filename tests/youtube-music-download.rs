@@ -1536,15 +1536,16 @@ fn saver_writes_the_newest_library() {
     let dir = data("saver_newest", &[]);
     let (sender, events) = channel();
     let mut worker = BackgroundWorker::new(dir.data_dir(), None, sender);
-    let mut pipe = blocked_save(&dir.data_dir(), &mut worker);
+    let pipe = blocked_save(&dir.data_dir(), &mut worker);
     for id in ["1", "2", "3"] {
         worker.start(Action::SaveLibrary(with_tracks(vec![track(id, id)])));
     }
 
-    io::copy(&mut pipe, &mut io::sink()).unwrap();
+    // Without a reader, the write fails. Linux also cannot sync a pipe, but macOS can.
+    drop(pipe);
     worker.finish();
 
-    // The pipe itself cannot be a saved library, so only that save fails.
+    // Only the save to the pipe fails.
     assert_eq!(events.try_iter().count(), 1);
     assert_eq!(worker.save_error(), None);
     let newest = with_tracks(vec![track("3", "3")]);
